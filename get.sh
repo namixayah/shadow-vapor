@@ -28,6 +28,11 @@ main() {
   cp -r "$work" "$home"
   chmod 755 "$home" "$home/install.sh"
 
+  # Arm computers (e.g. NVIDIA DGX Spark): the niri package source has nothing for them, so niri and
+  # Quickshell are built from source. install.sh decides this by itself too; this only says so up front.
+  case $(uname -m) in
+    aarch64 | arm64) echo "Arm computer: niri and Quickshell will be built from their source code (15-30 minutes)." ;;
+  esac
   # No step named: the desktop, or an update once the desktop is really installed. A desktop install that
   # stopped halfway leaves only "terminal" in the list; that is not an installed desktop, so this
   # installs it (niri, Quickshell and the rest) instead of only updating the terminal.
