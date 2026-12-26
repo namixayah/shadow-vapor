@@ -6,6 +6,9 @@ input {
     touchpad {
         tap
     }
+    touch {
+        map-to-output "eDP-1"
+    }
 }
 hotkey-overlay {
     skip-at-startup

@@ -164,6 +164,8 @@ for n, ch in enumerate('SakUrA'):
         png(svg, f'{P}letter{n}-{kind}.png')
     marks.append(x)
     x += w + 12
+png(doc(f'<rect width="4" height="4" fill="{PINK}"/>', 4, 4), P + 'bar-full.png')
+png(doc('<rect width="4" height="4" fill="#54434B"/>', 4, 4), P + 'bar-rest.png')
 field = 'M1 22L13 1H659V38L647 59H1Z'
 png(doc(f'<path d="{field}" fill="{INK}" stroke="#fff" stroke-width="1.5"/>', 660, 60), P + 'field.png')
 png(doc(f'<path d="M0 0C-120 -90 -110 -200 -45 -250L0 -205 45 -250C110 -200 120 -90 0 0Z" transform="translate(12 24) scale(.09)" fill="{PINK}"/>', 24, 26), P + 'bullet.png')
@@ -172,5 +174,6 @@ script = open('build/plymouth.script.in').read()
 script = script.replace('@PETALS@', '\n'.join(f'petal[{n}].x = {a}; petal[{n}].y = {b};' for n, (a, b) in enumerate(spots)))
 script = script.replace('@HEART@', f'heart.x = {heart_at[0]}; heart.y = {heart_at[1]};')
 script = script.replace('@LETTERS@', '\n'.join(f'letter[{n}].x = {a};' for n, a in enumerate(marks)))
+script = script.replace('@BAR@', str(x - 12 - 43))
 open(P + 'shadow-vapor.script', 'w').write(script)
 os.rmdir('quickshell/assets')

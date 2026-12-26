@@ -21,7 +21,7 @@ T={
 'v':"15 30 55",'w':"15 10 50 55|30 33",'x':"15 50|55 10",'y':"15 10 50|55 5a 1a",'z':"15 55 10 50/",
 '.':"30 31",',':"31 3b",':':"30 31|34 35",';':"31 3b|34 35",'!':"37 32|30 31",'?':"17 57 54 34 32|30 31/TR",'-':"13 53",'_':"1b 5b",'+':"13 53|31 35",'=':"12 52|14 54",
 '/':"10 57",'\\':"17 50",'(':"47 27 20 40/ALL",')':"27 47 40 20/ALL",'[':"47 27 20 40/",']':"27 47 40 20/",'{':"57 37 30 50|13 33/",'}':"17 37 30 10|33 53/",
-'<':"55 13 51",'>':"15 53 11",'\'':"35 37",'"':"25 27|45 47",'#':"20 27|40 47|12 52|15 55",'%':"10 57|16 17|50 51",'&':"53 50 10 14 44 47 17 14",'*':"31 35|12 54|14 52",
+'<':"55 13 51",'>':"15 53 11",'\'':"35 37",'"':"25 27|45 47",'#':"20 27|40 47|12 52|15 55",'%':"10 57|16 17|50 51",'&':"50 15 17 47 45 12 10 30 53/TL",'*':"31 35|12 54|14 52",
 '@':"50 10 17 57 52 32 35 55",'$':"57 17 15 52 50 10|38 3b",'^':"15 37 55",'~':"13 14 34 33 53 54/",'`':"27 35",'|':"37 3b",
 '\u2190':"53 13|35 13 31",'\u2192':"13 53|35 53 31",'\u2212':"13 53",'\u00b0':"25 27 47 45 25",'\u2026':"10 11|30 31|50 51",'\u2019':"35 37",'\u2014':"03 63",'\u00d7':"12 54|14 52",'\u00b7':"33 34",
 }
@@ -93,7 +93,6 @@ def build(fam,glyphs,mono,out):
     fb.setupOS2(sTypoAscender=900,sTypoDescender=-260,usWinAscent=900,usWinDescent=260,sxHeight=500,sCapHeight=700,achVendID='SHDW');fb.setupPost(isFixedPitch=int(mono))
     if mono: fb.font['OS/2'].panose.bProportion=9
     fb.save(out+'.ttf')
-build('Kagezakura Mono',{c:(text(s if c!='/' else s,88),600) for c,s in T.items()},True,'Kagezakura-Mono')
 
 from shapely.affinity import rotate, translate as mv
 H=700;K=.577;SL=62
@@ -146,4 +145,30 @@ for c,a in {**GL,**DG}.items():
         r=rotate(t,180,origin=(a[0]/2,H/2));bl[c.lower()]=(mv(r,60),a[0]+120)
 bl.update({'.':(mv(leaf(0,0,330,200),160),320),'-':(box(60,310,560,390),620),'_':(box(60,0,900,90),960),':':(unary_union([mv(leaf(0,0,260,160),150),mv(leaf(0,0,260,160),150,400)]),300),'/':(Polygon([(60,0),(150,0),(554,700),(464,700)]),610),'>':(Polygon([(60,120),(260,350),(60,580),(220,580),(420,350),(220,120)]),480)})
 build('Kagezakura Cut',bl,False,'Kagezakura-Cut')
-print(len(T),len(bl))
+
+# ---- Extra signs for the terminal, all in the private use area
+mono={c:(text(s if c!='/' else s,88),600) for c,s in T.items()}
+LO,HI,OV=-260,900,30  # a whole terminal cell, plus a little overlap to hide seams
+def cell(p): return Polygon(p),600
+mono['\ue0ba']=cell([(0,LO),(600+OV,LO),(600+OV,HI),(600,HI)])          # slab start, cut at the top left
+mono['\ue0bc']=cell([(-OV,LO),(0,LO),(600,HI),(-OV,HI)])                # slab end, cut at the bottom right
+mono['\ue0bd']=(LineString([(0,LO),(600,HI)]).buffer(30,cap_style=2),600)  # a thin cut
+mono['\ue100']=(rotate(leaf(300,20,640,430),0),600)                       # petal
+# Every tile of Kagezakura Cut, up to eight cells wide and two rows tall:
+# U+E200 + 16 * letter + 8 * row + cell, with letters 0-25 for A-Z and 26-51 for a-z
+from shapely.affinity import scale as sc
+narrow=''
+CH=HI-LO
+for n,ch in enumerate('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'):
+    t,adv=bl[ch];k=2.8
+    cells=8 if adv>1400 else 5
+    if cells==5:narrow+=ch
+    t=mv(sc(mv(t,-60),(cells*600-320)/(adv-120),k,origin=(0,0)),0,(2*CH-700*k)/2)  # from the bottom of row two
+    for row in(0,1):
+        for q in range(cells):
+            y=CH*(1-row)
+            part=t.intersection(box(q*600-(6 if q else 0),y-(90 if row==0 else 0),(q+1)*600+6,y+CH+(90 if row else 0)))
+            mono[chr(0xE200+16*n+8*row+q)]=(mv(part,-600*q,LO-y),600)
+print('narrow tiles:',narrow or 'none',{bl[c][1] for c in bl})
+build('Kagezakura Mono',mono,True,'Kagezakura-Mono')
+print(len(mono),len(bl))

@@ -43,6 +43,17 @@ for (i = 0; i < 6; i++) {
   letter[i].now = 0;
 }
 
+# One solid line below the word, growing smoothly.
+bar.width = Math.Int(@BAR@ * ui);
+bar.height = Math.Max(3, Math.Int(4 * ui));
+bar.image = Image("bar-full.png");
+bar.rest = Sprite(Image("bar-rest.png").Scale(bar.width, bar.height));
+bar.rest.SetPosition(43 * ui, screen.h - 40 * ui, 30);
+bar.full = Sprite();
+bar.full.SetPosition(43 * ui, screen.h - 40 * ui, 31);
+bar.now = 0;
+bar.drawn = 0;
+
 progress = 0;
 fun on_progress(time, value) {
   global.progress = value;
@@ -55,6 +66,15 @@ fun ease(now, goal) {
 }
 
 fun on_refresh() {
+  goal = progress;
+  if (goal > 1) goal = 1;
+  if (bar.now < goal) bar.now = bar.now + (goal - bar.now) * 0.12 + 0.0005;
+  if (bar.now > 1) bar.now = 1;
+  size = Math.Int(bar.width * bar.now);
+  if (size > bar.drawn) {
+    bar.full.SetImage(bar.image.Scale(size, bar.height));
+    bar.drawn = size;
+  }
   for (i = 0; i < 5; i++) {
     goal = 0;
     if (Plymouth.GetMode() == "boot" || Plymouth.GetMode() == "") { if (progress * 5.5 > i + 0.5) goal = 1; }

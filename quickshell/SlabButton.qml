@@ -5,7 +5,7 @@ Slab {
     property string text: ""
     property bool filled: false
     property int fontSize: 16
-    readonly property bool lit: filled || area.containsMouse || activeFocus
+    readonly property bool lit: filled || hover.hovered || area.pressed || activeFocus
     signal clicked
 
     cut: 16
@@ -25,5 +25,7 @@ Slab {
         font.pixelSize: root.fontSize
         color: root.lit ? "#120C10" : "#ffffff"
     }
-    MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: root.clicked() }
+    // A finger lights the button only while it is down.
+    HoverHandler { id: hover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus }
+    MouseArea { id: area; anchors.fill: parent; onClicked: root.clicked() }
 }

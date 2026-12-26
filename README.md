@@ -6,8 +6,6 @@ wallpaper and two custom typefaces.
 
 ![An empty workspace](docs/desktop.png)
 
-![Two terminals and the app menu](docs/apps.png)
-
 | Boot menu | Starting up | Login |
 | --- | --- | --- |
 | ![](docs/boot.png) | ![](docs/startup.png) | ![](docs/login.png) |
@@ -17,26 +15,42 @@ wallpaper and two custom typefaces.
 You need Ubuntu 26.04 or newer, on an Intel, AMD or Arm computer.
 
 ```bash
-git clone https://github.com/namixayah/shadow-vapor
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash
 ```
-```bash
-cd shadow-vapor && ./install.sh desktop
-```
+
+This downloads the files to `~/.local/share/shadow-vapor` and sets up the desktop. It
+asks for your password to install packages. You can read
+[the script](get.sh) first.
 
 Log out, pick **Niri** on the login screen and log in. If you like it, add the rest,
 one at a time:
 
 ```bash
-./install.sh login
+shadow-vapor login
 ```
 ```bash
-./install.sh boot
+shadow-vapor boot
 ```
+
+**Only want the terminal?** This works on any desktop and on older Ubuntu versions:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- terminal
+```
+
+**To update**, run the first command again, or:
+
+```bash
+shadow-vapor update
+```
+
+It updates every step you installed. If you changed `niri/config.kdl` or `foot/foot.ini`,
+your version stays and the new one is saved next to it, ending in `.new`.
 
 To undo all of it:
 
 ```bash
-./install.sh remove
+shadow-vapor remove
 ```
 
 **Where niri comes from.** Ubuntu 26.04 does not include niri or Quickshell. The
@@ -45,11 +59,11 @@ run by Ubuntu. If you would rather not use it, or it stops working, build both f
 their source code:
 
 ```bash
-./install.sh --from-source desktop
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- --from-source desktop
 ```
 
 **If the login screen ever fails,** press Ctrl+Alt+F3, log in there, and run
-`./install.sh remove`.
+`~/.local/bin/shadow-vapor remove`.
 
 ## Keys
 
@@ -69,6 +83,33 @@ Mod is the Super (Windows) key. Everything else is niri's default; Mod+Shift+/ s
 
 The screen locks after 10 minutes. Change that in `~/.config/niri/config.kdl`.
 
+## Touch
+
+![The on-screen keyboard and the app menu](docs/touch.png)
+
+Made for a touchscreen laptop such as the ASUS ProArt P14.
+
+- **Keyboard** at the bottom of the screen opens an on-screen keyboard. The lock and login
+  screens have their own.
+- **Touch** next to it turns the touchscreen off and on. When it is off, use the touchpad or
+  `Mod+Shift+T` to turn it back on.
+- In the overview, drag with one finger to scroll, and hold a window to move it.
+
+## Terminal
+
+![The terminal](docs/terminal.png)
+
+The prompt shows the folder, the git branch and whether the last command failed. These
+commands come with it:
+
+| Command | What it does |
+| --- | --- |
+| `sysinfo` | Shows the wordmark, your computer, and memory and disk use |
+| `words HeLLo` | Writes a word in Kagezakura Cut. Capitals and small letters look different |
+| `meter 60` | Draws a solid progress line |
+
+To open terminals without the wordmark, put `SHADOW_VAPOR_QUIET=1` near the top of `~/.bashrc`.
+
 ## What is where
 
 | Folder | What it is |
@@ -77,7 +118,7 @@ The screen locks after 10 minutes. Change that in `~/.config/niri/config.kdl`.
 | `quickshell/` | bar, bottom buttons, app menu, wallpaper, lock and login screens |
 | `greetd/` | starts the login screen |
 | `grub/`, `plymouth/` | boot menu and startup screen |
-| `foot/` | terminal colors |
+| `foot/`, `terminal/` | terminal colors and the bash prompt |
 | `fonts/` | Kagezakura Cut (abstract) and Kagezakura Mono (readable) |
 | `wallpaper/` | the wallpaper, as SVG and 4K PNG |
 | `build/` | scripts that draw the fonts and pictures |
