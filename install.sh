@@ -161,8 +161,8 @@ ending() { endings=("$@"); }
 
 listed=0
 refresh_list() { if [ "$listed" = 0 ]; then sudo apt-get update; fi; }
-# Whether apt can install a package on this computer. The niri package source (a community PPA) does not
-# build for every processor: on an Arm computer such as an NVIDIA DGX Spark it may have nothing.
+# Whether apt can install a package on this computer. The niri package source is run by the community, so
+# it may not have every processor and Ubuntu version.
 available() { apt-cache policy "$1" 2>/dev/null | grep -qE '^[[:space:]]*Candidate:[[:space:]]*[0-9]'; }
 packaged() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
 
@@ -274,12 +274,6 @@ desktop() {
     [ -n "${SHADOW_VAPOR_ANY_VERSION:-}" ] || die "The desktop needs Ubuntu 26.04 or newer. To try anyway, set SHADOW_VAPOR_ANY_VERSION=1. The terminal step works on older versions."
   fi
   if [ -f "$(dirname "$kept")/source" ]; then source=1; fi
-  # The niri package source (danklinux PPA) only builds for regular Intel / AMD PCs (amd64). Anything else,
-  # such as an Arm computer like the NVIDIA DGX Spark (arm64), builds niri and Quickshell here instead
-  if [ "$source" = 0 ] && [ "$(dpkg --print-architecture)" != amd64 ]; then
-    echo "This is an $(dpkg --print-architecture) computer: niri and Quickshell are built from their source code (15-30 minutes)."
-    source=1
-  fi
   # Wanted even if it stops halfway, so running the installer again finishes it
   remember desktop-started
   if [ "$source" = 1 ]; then

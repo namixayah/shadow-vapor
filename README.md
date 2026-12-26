@@ -58,10 +58,9 @@ shadow-vapor remove
 
 **Where niri comes from.** Ubuntu 26.04 does not include niri or Quickshell. The
 installer adds `ppa:avengemedia/danklinux`, a community package source that is not
-run by Ubuntu. On an Arm computer (such as an NVIDIA DGX Spark) the installer always builds both
-from their source code, which takes 15 to 30 minutes; it does the same on any
-computer where that package source has no packages. If you would rather not use it at all, or it stops
-working, build both from their source code:
+run by Ubuntu, with packages for Intel, AMD and Arm computers. If it has none for your
+computer, the installer builds both from their source code, which takes 15 to 30 minutes.
+To always build them yourself:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- --from-source all
