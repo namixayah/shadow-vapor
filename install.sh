@@ -130,6 +130,9 @@ update() {
 
 listed=0
 refresh_list() { if [ "$listed" = 0 ]; then sudo apt-get update; fi; }
+# Whether apt can install a package on this computer. The niri package source (a community PPA) does not
+# build for every processor: on an Arm computer such as an NVIDIA DGX Spark it may have nothing.
+available() { apt-cache policy "$1" 2>/dev/null | grep -qE '^[[:space:]]*Candidate:[[:space:]]*[0-9]'; }
 packaged() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
 
 build_from_source() {
@@ -151,7 +154,7 @@ build_from_source() {
   rm -rf "$build"
 }
 build_tools() {
-  apt_install git cargo gcc clang cmake ninja-build pkg-config \
+  apt_install git curl cargo gcc clang cmake ninja-build pkg-config \
     libudev-dev libgbm-dev libxkbcommon-dev libegl1-mesa-dev libwayland-dev libinput-dev libdbus-1-dev \
     libsystemd-dev libseat-dev libpipewire-0.3-dev libpango1.0-dev libdisplay-info-dev \
     qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev qt6-shadertools-dev \
@@ -161,7 +164,17 @@ build_tools() {
 build_niri() {
   git clone --depth 1 --branch "$niri_tag" https://github.com/niri-wm/niri "$build/niri"
   cd "$build/niri"
-  cargo build --release --locked --bin niri
+  local need have cargo=cargo
+  # niri asks for a newer Rust than Ubuntu ships at times: then a private copy, only for this build
+  need=$(sed -nE 's/^rust-version[[:space:]]*=[[:space:]]*"([0-9.]+)".*/\1/p' Cargo.toml | head -n 1)
+  have=$(rustc --version 2>/dev/null | awk '{print $2}')
+  if [ -n "$need" ] && { [ -z "$have" ] || [ "$(printf '%s\n' "$need" "$have" | sort -V | head -n 1)" != "$need" ]; }; then
+    echo "Ubuntu's Rust is ${have:-missing}, niri needs $need: using a private Rust for this build"
+    export RUSTUP_HOME=$build/rustup CARGO_HOME=$build/cargo
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+    cargo=$CARGO_HOME/bin/cargo
+  fi
+  "$cargo" build --release --locked --bin niri
 }
 install_niri() {
   local from=$build/niri
@@ -248,8 +261,19 @@ desktop() {
     task "Checking Quickshell" command -v qs
   else
     task "Adding the niri package source" add_ppa
-    task "Installing niri and Quickshell" apt_install niri quickshell
+    if available niri && available quickshell; then
+      task "Installing niri and Quickshell" apt_install niri quickshell
+    else
+      # Nothing for this processor or Ubuntu version: build both here instead of stopping halfway.
+      task "No niri packages for $(dpkg --print-architecture), building instead" remove_ppa
+      echo
+      echo "The niri package source has no niri or Quickshell for this computer ($(dpkg --print-architecture))."
+      echo "Building both from their source code instead. This takes a while."
+      source=1
+      build_from_source
+    fi
   fi
+  if [ -d /sys/module/nvidia ]; then task "Setting up the NVIDIA driver for niri" nvidia_files; fi
 
   terminal
   begin 3 "Copying the desktop"
@@ -281,7 +305,9 @@ check() {
   version=$(. /etc/os-release && printf '%s' "$PRETTY_NAME")
   if [ "$(. /etc/os-release && printf '%s\n' 26.04 "${VERSION_ID:-0}" | sort -V | head -n 1)" = 26.04 ]; then good "$version, $(uname -m)"
   else wrong "This is $version. The desktop needs Ubuntu 26.04." "The install stops before it adds niri. Upgrade Ubuntu first."; fi
-  if command -v niri >/dev/null; then good "$(niri --version 2>&1 | head -n 1)"; else wrong "niri is not installed." "The install did not finish. Run: ~/.local/bin/shadow-vapor desktop, or the install command again."; fi
+  if command -v niri >/dev/null; then good "$(niri --version 2>&1 | head -n 1)"
+  elif ! available niri; then wrong "niri is not installed, and apt has no niri for this computer ($(dpkg --print-architecture))." "Run: ~/.local/bin/shadow-vapor desktop   It builds niri and Quickshell here (about 15-30 minutes)."
+  else wrong "niri is not installed." "The install did not finish. Run: ~/.local/bin/shadow-vapor desktop, or the install command again."; fi
   if command -v niri-session >/dev/null; then good "niri-session"; else wrong "niri-session is missing." "Run the install command again."; fi
   if command -v qs >/dev/null; then good "$(qs --version 2>&1 | head -n 1)"; else wrong "Quickshell is not installed." "Run the install command again."; fi
   if [ -f "$session" ]; then good "Niri is in the login screen's list"; else wrong "Niri is not in the login screen's list." "Run the install command again."; fi
@@ -299,7 +325,13 @@ check() {
       wrong "Automatic login is on, so the login screen is skipped." "Turn it off in Settings, System, Users. Then restart."
     fi
   done
-  if [ -d /sys/module/nvidia_drm ]; then good "NVIDIA driver $(cat /sys/module/nvidia/version 2>/dev/null || echo loaded)"; fi
+  if [ -d /sys/module/nvidia_drm ]; then
+    good "NVIDIA driver $(cat /sys/module/nvidia/version 2>/dev/null || echo loaded)"
+    if [ "$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null)" != Y ]; then
+      wrong "The NVIDIA driver runs without modesetting, so niri can't start and the login screen hides it." "Run: echo 'options nvidia_drm modeset=1' | sudo tee /etc/modprobe.d/nvidia-modeset.conf && sudo update-initramfs -u, then restart."
+    fi
+    if [ ! -f "$nvidia_profile" ]; then wrong "niri's NVIDIA memory setting is missing (niri slowly uses more and more video memory)." "Run: ~/.local/bin/shadow-vapor desktop"; fi
+  fi
   last=$(find /tmp -maxdepth 1 -name 'shadow-vapor.*.log' -user "$(id -un)" -size +0 -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
   if [ -n "$last" ]; then wrong "An install stopped with an error. Its last lines:" "$last"; tail -n 15 "$last" | sed 's/^/           /'; fi
   if [ "$bad" = 0 ]; then
@@ -313,6 +345,19 @@ check() {
 add_ppa() {
   apt_install software-properties-common
   sudo add-apt-repository -y ppa:avengemedia/danklinux
+}
+# Taken out again when it has nothing for this computer, so apt doesn't keep asking it.
+remove_ppa() {
+  sudo add-apt-repository -y --remove ppa:avengemedia/danklinux || true
+  sudo apt-get update || true
+}
+
+# NVIDIA's driver keeps a large pool of freed video memory for each Wayland compositor, which niri slowly
+# fills (hundreds of MB to GBs). This profile, from niri's own NVIDIA notes, turns that pool off for niri.
+nvidia_profile=/etc/nvidia/nvidia-application-profiles-rc.d/50-limit-free-buffer-pool-in-wayland-compositors.json
+nvidia_files() {
+  keep sudo "$nvidia_profile"
+  sudo install -Dm644 "$here/niri/nvidia-profile.json" "$nvidia_profile"
 }
 desktop_files() {
   keep "$config/quickshell/shadow-vapor"
@@ -391,6 +436,7 @@ remove() {
   unhook
   rm -rf "$config/shadow-vapor" "$HOME/.local/bin/shadow-vapor" "$config/niri/shadow-vapor-touch.kdl" "$config/niri/config.kdl.new" "$config/foot/foot.ini.new"
   restore "$config/quickshell/shadow-vapor"
+  if grep -qxF "$nvidia_profile" "$kept" 2>/dev/null; then restore sudo "$nvidia_profile"; fi
   if [ -e /etc/greetd/shadow-vapor ]; then
     restore sudo /etc/systemd/system/display-manager.service
     restore sudo /etc/greetd/config.toml
