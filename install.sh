@@ -265,6 +265,13 @@ desktop() {
   task "Installing the basics" apt_install swayidle wvkbd fontconfig qt6-wayland qt6-svg-plugins \
     qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript \
     playerctl brightnessctl wireplumber xdg-desktop-portal-gtk xdg-desktop-portal-gnome gnome-keyring
+  # the app drawer and Settings: Python with GTK 4 (the same packages on Arm and Intel / AMD)
+  task "Installing what the app drawer and Settings need" apt_install python3 python3-gi gir1.2-gtk-4.0 \
+    network-manager pciutils
+  # the drawer opens over the desktop with gtk4-layer-shell; without it, it opens as a normal window
+  if available gir1.2-gtk4layershell-1.0; then
+    task "Installing the drawer's overlay library" apt_install gir1.2-gtk4layershell-1.0
+  fi
   if [ "$source" = 1 ]; then
     build_from_source
   elif command -v niri >/dev/null && command -v qs >/dev/null && ! packaged niri; then
@@ -290,6 +297,7 @@ desktop() {
   terminal
   begin 3 "Copying the desktop"
   task "Copying the settings" desktop_files
+  task "Installing the app drawer and Settings" apps_files
   task "Adding Niri to the login screen" session_entry
   task "Checking the settings" niri validate -c "$config/niri/config.kdl"
   remember desktop
@@ -379,6 +387,24 @@ desktop_files() {
   [ -e "$config/niri/shadow-vapor-touch.kdl" ] || echo "// Written by the Touch button." > "$config/niri/shadow-vapor-touch.kdl"
 }
 
+# The app drawer (shadow-apps), Settings (shadow-settings) and the updater they use, ported from
+# shdntw//sakura. They live in ~/.local/share/shadow-vapor/apps, with commands in ~/.local/bin.
+apps_dir=${XDG_DATA_HOME:-$HOME/.local/share}/shadow-vapor
+apps_files() {
+  rm -rf "$apps_dir/apps"
+  mkdir -p "$apps_dir" "$HOME/.local/bin" "${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  cp -r "$here/apps" "$apps_dir/apps"
+  find "$apps_dir/apps" -name __pycache__ -prune -exec rm -rf {} +
+  chmod +x "$apps_dir"/apps/bin/*
+  for tool in shadow-apps shadow-settings shadow-update shadow-wifi; do
+    ln -sfn "$apps_dir/apps/bin/$tool" "$HOME/.local/bin/$tool"
+  done
+  printf '%s %s\n' "${SHADOW_VAPOR_REF:-main}" "$(date +%F)" > "$apps_dir/version"
+  install -m644 "$here"/apps/desktop/*.desktop "${XDG_DATA_HOME:-$HOME/.local/share}/applications/"
+  # Settings writes its part of the niri config once now, so the touchpad keeps tapping as before
+  "$apps_dir/apps/bin/shadow-settings" --apply
+}
+
 login() {
   if ! command -v niri >/dev/null || ! command -v qs >/dev/null; then die "Run ./install.sh desktop first."; fi
   begin 3 "Installing the login screen"
@@ -446,6 +472,9 @@ remove() {
   restore "$config/foot/foot.ini"
   restore sudo "$session"
   unhook
+  rm -rf "$apps_dir/apps" "$apps_dir/version" "$config/niri/shadow-vapor-settings.kdl"
+  for tool in shadow-apps shadow-settings shadow-update shadow-wifi; do rm -f "$HOME/.local/bin/$tool"; done
+  rm -f "${XDG_DATA_HOME:-$HOME/.local/share}"/applications/org.shadowvapor.*.desktop
   rm -rf "$config/shadow-vapor" "$HOME/.local/bin/shadow-vapor" "$config/niri/shadow-vapor-touch.kdl" "$config/niri/config.kdl.new" "$config/foot/foot.ini.new"
   restore "$config/quickshell/shadow-vapor"
   if grep -qxF "$nvidia_profile" "$kept" 2>/dev/null; then restore sudo "$nvidia_profile"; fi

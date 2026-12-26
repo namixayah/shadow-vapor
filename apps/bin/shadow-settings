@@ -1,0 +1,1359 @@
+#!/usr/bin/env python3
+"""shadow-settings — 設定 SETTINGS for Shadow Vapor (Mod+S). Ported from shdntw//sakura.
+
+    shadow-settings                 open the settings app
+    shadow-settings --page NAME     open on a page: display input keys sound network bluetooth power
+                                    update system
+
+It also takes every shadow-config option (--apply, --get, --binds, --bind, …: see shadow-config --help),
+so scripts written for older versions keep working.
+
+Everything you change is saved in ~/.config/shadow-vapor/settings.json. Each save writes the niri part
+into ~/.config/niri/shadow-vapor-settings.kdl (your config.kdl includes it), and niri picks it up at once.
+"""
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+from shdntw import binds, compositor, config_cli, gtkboot, niri, paths, runlog, settings  # noqa: E402
+from shdntw.binds import key_id, norm_key, valid_key  # noqa: E402
+from shdntw.widgets import button, hbox, label, vbox  # noqa: E402
+
+if __name__ == "__main__" and config_cli.handles(sys.argv[1:]):
+    sys.exit(config_cli.main(sys.argv[1:], __doc__ + "\n" + (config_cli.__doc__ or "")))
+
+HERE = paths.bin_dir()
+REPO = paths.repo_dir()
+HOME = paths.HOME
+SHARE = paths.data_home()
+EXTRA = compositor.niri_extra()
+IN_WF = False                         # Shadow Vapor is niri only
+VAPOR = shutil.which("shadow-vapor") or os.path.join(HOME, ".local", "bin", "shadow-vapor")
+
+
+def _version():
+    try:
+        with open(os.path.join(paths.data_dir(), "version")) as f:
+            return f.read().strip()
+    except OSError:
+        return "—"
+
+
+VERSION = _version()
+DEFAULTS = settings.DEFAULTS
+
+# ------------------------------------------------------------------ GTK app
+
+GUARD = gtkboot.CrashGuard("設定 SETTINGS", "shadow-settings")
+GUARD.require_gtk()
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+CSS = """
+window.shadow, window.shadow.background { background: #141414; color: #ECECE8; }
+.shadow * { font-family: "JetBrains Mono", "Noto Sans CJK JP", monospace; }
+.shadow label { letter-spacing: 1px; }
+.sidebar { background: #1A1A1A; border-right: 1px solid #2C2C2C; }
+.sidebar row { padding: 10px 16px; color: #8E8E8A; border-left: 2px solid transparent; background: transparent; }
+.sidebar row:hover { color: #ECECE8; background: alpha(#ECECE8, 0.04); }
+.sidebar row:selected { color: #ECECE8; background: alpha(#ECECE8, 0.06); border-left: 3px solid @accent; }
+.sidebar row:selected label { color: #ECECE8; }
+.brand { font-family: "shdntw sakura", "JetBrains Mono", "Noto Sans CJK JP", monospace; font-weight: 800; font-size: 15px; letter-spacing: 4px; padding: 18px 16px 4px 16px; color: #ECECE8; }
+.brand-sub { color: #8E8E8A; font-size: 10px; letter-spacing: 3px; padding: 0 16px 14px 16px; }
+.page-title { font-size: 20px; font-weight: 800; letter-spacing: 4px; color: #ECECE8; }
+.page-sub { color: #8E8E8A; font-size: 11px; letter-spacing: 2px; }
+.section { color: #8E8E8A; font-size: 10px; letter-spacing: 3px; margin-top: 18px; margin-bottom: 6px;
+           border-bottom: 1px solid #2C2C2C; padding-bottom: 4px; }
+.card { border: 1px solid #2C2C2C; background: #1A1A1A; padding: 4px 14px; }
+/* prism: card edges cycle pink · green · cyan · amber, like the panels */
+.setrow { padding: 9px 0; border-bottom: 1px solid #222222; }
+.setrow:last-child { border-bottom: none; }
+.dim { color: #8E8E8A; font-size: 11px; }
+.ok { color: @accent; } .warn { color: #FFB31A; } .bad { color: #FF2E88; }
+.mono-big { font-size: 13px; color: #ECECE8; }
+.primary-tag { background: @accent; color: #141414; font-weight: bold; font-size: 10px; padding: 1px 7px;
+               margin-left: 10px; border-radius: 0; }
+.primary-card { border-left: 3px solid @accent; }
+button { background: transparent; background-image: none; border: 1px solid #3D3D3D; border-radius: 0;
+         color: #ECECE8; padding: 6px 12px; box-shadow: none; text-shadow: none; min-height: 0; }
+button:hover { border-color: #ECECE8; background: alpha(#ECECE8, 0.06); }
+button:active, button:checked { background: #ECECE8; color: #141414; }
+button:checked label, button:active label { color: #141414; }
+button.accent-btn { border-color: @accent; background: @accent; color: #141414; font-weight: 700; }
+button.accent-btn:hover { background: alpha(@accent, 0.85); }
+button.swatch { min-width: 34px; min-height: 34px; padding: 0; }
+button.swatch.on { border: 2px solid #ECECE8; }
+entry, spinbutton, dropdown > button, searchentry { background: #141414; color: #ECECE8; border: 1px solid #3D3D3D;
+         border-radius: 0; box-shadow: none; min-height: 30px; }
+entry:focus-within, spinbutton:focus-within { border-color: @accent; }
+spinbutton button { border: none; border-left: 1px solid #2C2C2C; }
+popover > contents { background: #1A1A1A; border: 1px solid #3D3D3D; border-radius: 0; color: #ECECE8; }
+popover modelbutton:hover, popover row:hover { background: alpha(#ECECE8, 0.08); }
+switch { background: #222222; border: 1px solid #3D3D3D; border-radius: 0; min-width: 46px; min-height: 22px; padding: 2px; }
+switch image { color: transparent; }
+switch:checked { background: @accent; }
+switch slider { background: #8E8E8A; border-radius: 0; min-width: 20px; min-height: 20px; box-shadow: none; border: none; }
+switch:checked slider { background: #141414; }
+scale trough { background: #2C2C2C; min-height: 2px; border-radius: 0; }
+scale highlight { background: @accent; border-radius: 0; }
+scale slider { background: #ECECE8; border-radius: 0; min-width: 12px; min-height: 12px; margin: -6px; box-shadow: none; }
+flowboxchild { padding: 0; border: 1px solid #2C2C2C; background: #1A1A1A; }
+flowboxchild:hover { border-color: #8E8E8A; }
+flowboxchild:selected, flowboxchild.current { border: 1px solid @accent; background: alpha(@accent, 0.08); }
+.thumb-label { color: #8E8E8A; font-size: 10px; padding: 4px 6px; }
+.preview { border: 1px solid #3D3D3D; }
+.toast { background: #ECECE8; color: #141414; padding: 8px 16px; font-weight: 700; }
+.toast.bad { background: #FF2E88; }
+.netrow { padding: 6px 0; border-bottom: 1px solid #222222; }
+scrollbar slider { background: #3D3D3D; border-radius: 0; min-width: 4px; }
+"""
+
+
+def sh(cmd, timeout=6):
+    """Run a command, return stdout ('' on any failure)."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           shell=isinstance(cmd, str))
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def run_ok(cmd, timeout=20):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode == 0, (r.stderr or r.stdout).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+
+
+def spawn(cmd):
+    try:
+        subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         shell=isinstance(cmd, str))
+    except OSError:
+        pass
+
+
+def term(app_class, *cmd):
+    spawn(["foot", "--app-id", app_class, *cmd])
+
+
+def bg(work, done=None, failed=None):
+    """Run work() in a thread; then, on the GTK main loop, done(result) — or failed(exception) if work
+    raised. Without failed, a failure is logged (shadow-settings.log) and done isn't called."""
+    def runner():
+        try:
+            res = work()
+        except Exception as e:  # noqa: BLE001 — a page's helper must never take the window down
+            runlog.log("shadow-settings", f"background task failed: {e!r}")
+            if failed:
+                GLib.idle_add(lambda err=e: (failed(err), False)[1])
+            return
+        if done:
+            GLib.idle_add(lambda: (done(res), False)[1])
+    threading.Thread(target=runner, daemon=True).start()
+
+
+def setrow(title, widget, sub=None):
+    left = vbox(label(title, "mono-big"))
+    if sub:
+        left.append(label(sub, "dim", wrap=True))
+    left.set_hexpand(True)
+    left.set_valign(Gtk.Align.CENTER)
+    widget.set_valign(Gtk.Align.CENTER)
+    r = hbox(left, widget, spacing=16)
+    r.add_css_class("setrow")
+    return r
+
+
+def card(*rows):
+    c = vbox(*rows)
+    c.add_css_class("card")
+    return c
+
+
+def section(text):
+    return label(text, "section")
+
+
+def switch(active, cb):
+    sw = Gtk.Switch(active=bool(active))
+    sw.connect("notify::active", lambda w, _p: cb(w.get_active()))
+    return sw
+
+
+def spin(value, lo, hi, step, cb, digits=0):
+    sp = Gtk.SpinButton.new_with_range(lo, hi, step)
+    sp.set_digits(digits)
+    sp.set_value(value)
+    sp.connect("value-changed", lambda w: cb(w.get_value()))
+    return sp
+
+
+def dropdown(options, current, cb):
+    """options: list of (value, text)."""
+    dd = Gtk.DropDown.new_from_strings([t for _, t in options])
+    vals = [v for v, _ in options]
+    if current in vals:
+        dd.set_selected(vals.index(current))
+    dd.connect("notify::selected", lambda w, _p: cb(vals[w.get_selected()]) if w.get_selected() < len(vals) else None)
+    return dd
+
+
+DURATIONS = [(0, "NEVER"), (60, "1 MIN"), (120, "2 MIN"), (300, "5 MIN"), (600, "10 MIN"), (900, "15 MIN"),
+             (1800, "30 MIN"), (3600, "1 HOUR")]
+
+
+def key_note(text):
+    """What the editor tells you about a typed combo: how it will be saved when you typed it another way
+    (Super+~ → Super+Shift+Grave), or that Wayfire has no name for that key."""
+    n = norm_key(text)
+    if not n:
+        return ""
+    if IN_WF and not binds.wf_key(n):
+        return f"▲ Wayfire can't bind {n} (only Mod / Super, Ctrl, Alt and Shift with a normal key) — niri still can"
+    typed = "+".join(p.strip() for p in str(text).split("+"))
+    return "" if typed.lower() == n.lower() else f"saved as {n}"
+
+
+class Page:
+    """One page of the window. It reads and writes the settings through the window (win.s, win.save,
+    win.set_value) and reports through win.notify; build() returns its widgets, built on first view."""
+    KEY = KANJI = TITLE = ""
+
+    def __init__(self, win):
+        self.win = win
+        self.data = {}                  # what probe() read
+
+    @property
+    def s(self):
+        return self.win.s
+
+    def save(self, niri=False):
+        self.win.save(niri)
+
+    def set_value(self, keys, value):
+        self.win.set_value(keys, value)
+
+    def notify(self, text, bad=False):
+        self.win.notify(text, bad)
+
+    def probe(self):
+        """What build() needs from slow system tools (nmcli, bluetoothctl, wpctl…), read in a thread so
+        opening the page never freezes the window. None: nothing to read."""
+        return None
+
+    def build(self):
+        raise NotImplementedError
+
+
+class DisplayPage(Page):
+    KEY, KANJI, TITLE = "display", "表示", "DISPLAY"
+
+    def build(self):
+        self.disp_box = vbox(spacing=4)
+        self.disp_box.append(label("reading outputs…", "dim"))
+        self.read_screens()
+        note = ("Changes apply at once: Wayfire gets the new scale, resolution and rotation straight away"
+                " (and keeps them across logins)." if IN_WF
+                else "Changes are written to the niri config and applied at once.")
+        note += (" PRIMARY is the screen the desktop starts on and where new windows go first; a screen's"
+                 " windows move to it when that screen is unplugged.")
+        if os.environ.get("SAKURA_NATIVE") == "1":
+            note += (" Under sakura: scale, rotation and resolution apply live on every screen, apps redraw sharp"
+                     " at the new scale; with no scale set, each screen gets one from its size; variable"
+                     " refresh isn't in sakura yet.")
+        return vbox(label(note, "dim", wrap=True), self.disp_box, spacing=4)
+
+    def read_screens(self):
+        bg(lambda: niri.try_msg("outputs") or {}, self.fill_display, lambda _e: self.fill_display({}))
+
+    def fill_display(self, outs):
+        while (c := self.disp_box.get_first_child()):
+            self.disp_box.remove(c)
+        outs = outs if isinstance(outs, dict) else {}
+        if not outs:
+            self.disp_box.append(label(("Wayfire isn't answering (is wlr-randr installed?)" if IN_WF else
+                                        "niri isn't answering (not in a niri session?)") + " — saved overrides:", "dim"))
+            for name in self.s["outputs"]:
+                self.disp_box.append(self.output_card(name, {}))
+            return
+        # the primary screen first, then the rest by name
+        prim = lambda n: 0 if self.s["outputs"].get(n, {}).get("primary") else 1
+        for name, o in sorted(outs.items(), key=lambda kv: (prim(kv[0]), kv[0])):
+            self.disp_box.append(self.output_card(name, o))
+
+    def output_card(self, name, o):
+        saved = self.s["outputs"].setdefault(name, {})
+        modes, cur_mode = [("", "AUTO (preferred)")], saved.get("mode", "")
+        seen = set()
+        for m in o.get("modes") or []:
+            v = f"{m['width']}x{m['height']}@{m['refresh_rate'] / 1000:.3f}"
+            if v in seen:
+                continue
+            seen.add(v)
+            t = f"{m['width']}×{m['height']} @ {m['refresh_rate'] / 1000:.2f} Hz" + ("  ★" if m.get("is_preferred") else "")
+            modes.append((v, t))
+        logical = o.get("logical") or {}
+        scale = float(saved.get("scale") or logical.get("scale") or 1.0)
+        tf_cur = saved.get("transform") or (logical.get("transform") or "normal").lower()
+        transforms = [(t, t.upper()) for t in ("normal", "90", "180", "270", "flipped", "flipped-90",
+                                                 "flipped-180", "flipped-270")]
+
+        def set_screen(k, v):
+            """One field of this screen's saved settings; an empty value goes back to automatic."""
+            if v in ("", None):
+                saved.pop(k, None)
+            else:
+                saved[k] = v
+            self.save(niri=True)
+
+        desc = " ".join(x for x in (o.get("make"), o.get("model")) if x) or "saved override"
+        cur = ""
+        if o.get("modes") and o.get("current_mode") is not None:
+            m = o["modes"][o["current_mode"]]
+            cur = f"  ·  now {m['width']}×{m['height']} @ {m['refresh_rate'] / 1000:.2f} Hz"
+        vrr_ok = o.get("vrr_supported", False)
+        title = hbox(label(f"{name}", "mono-big"))
+        if saved.get("primary"):
+            title.append(label("★ PRIMARY", "primary-tag"))
+        rows = [title, label(desc + cur, "dim"),
+                setrow("MODE", dropdown(modes, cur_mode, lambda v: set_screen("mode", v))),
+                setrow("SCALE", spin(scale, 0.5, 4.0, 0.25, lambda v: set_screen("scale", round(v, 2)), digits=2),
+                       "1.0 · 1.25 · 1.5 · 2.0 for HiDPI"),
+                setrow("ROTATION", dropdown(transforms, tf_cur, lambda v: set_screen("transform", v)))]
+        if vrr_ok:
+            rows.append(setrow("VARIABLE REFRESH", switch(saved.get("vrr"), lambda v: set_screen("vrr", v or None))))
+        rows.append(setrow("PRIMARY", switch(bool(saved.get("primary")), lambda v: self.set_primary(name, v)),
+                           "start here; new windows and an unplugged screen's windows go here"))
+        rows.append(setrow("FORGET", button("RESET", lambda: self.reset_output(name)), "drop the overrides for this output"))
+        c = card(*rows)
+        c.set_margin_top(10)
+        if saved.get("primary"):
+            c.add_css_class("primary-card")
+        return c
+
+    def set_primary(self, name, on):
+        """only one primary screen: turning it on for one turns it off for the rest"""
+        for n, o in self.s["outputs"].items():
+            if n != name:
+                o.pop("primary", None)
+        if on:
+            self.s["outputs"].setdefault(name, {})["primary"] = True
+        else:
+            self.s["outputs"].get(name, {}).pop("primary", None)
+        self.save(niri=True)
+        if on:   # niri reads focus-at-startup only at start: go there now as well
+            bg(lambda: niri.try_action("focus-monitor", name), lambda *_: None)
+        self.notify(f"★ {name} is the primary screen" if on else f"■ {name} is no longer primary")
+        # redraw the cards from the screen list: the tag moves, the other switches turn off
+        self.read_screens()
+
+    def reset_output(self, name):
+        self.s["outputs"].pop(name, None)
+        self.save(niri=True)
+        self.read_screens()
+
+
+class InputPage(Page):
+    KEY, KANJI, TITLE = "input", "入力", "INPUT"
+
+    def build(self):
+        kb, tp = self.s["keyboard"], self.s["touchpad"]
+
+        def keyboard_entry(key, placeholder):
+            e = Gtk.Entry(text=kb.get(key, ""), placeholder_text=placeholder, width_chars=18)
+
+            def commit(w, *_):
+                kb[key] = w.get_text().strip()
+                self.save(niri=True)
+            e.connect("activate", commit)
+            fc = Gtk.EventControllerFocus()
+            fc.connect("leave", lambda *_: commit(e))
+            e.add_controller(fc)
+            return e
+
+        return vbox(
+            section("KEYBOARD"),
+            card(setrow("LAYOUT", keyboard_entry("layout", "us"), "xkb layouts, comma separated: us,jp"),
+                 setrow("VARIANT", keyboard_entry("variant", ""), "e.g. colemak, dvorak, intl"),
+                 setrow("OPTIONS", keyboard_entry("options", ""), "e.g. grp:alt_shift_toggle,caps:escape"),
+                 setrow("REPEAT DELAY", spin(kb.get("repeat_delay", 250), 100, 2000, 10, lambda v: self.set_value(("keyboard", "repeat_delay"), int(v))), "ms"),
+                 setrow("REPEAT RATE", spin(kb.get("repeat_rate", 40), 1, 100, 1, lambda v: self.set_value(("keyboard", "repeat_rate"), int(v))), "keys / s")),
+            section("TOUCHPAD + MOUSE"),
+            card(setrow("TAP TO CLICK", switch(tp.get("tap"), lambda v: self.set_value(("touchpad", "tap"), bool(v)))),
+                 setrow("NATURAL SCROLL", switch(tp.get("natural_scroll"), lambda v: self.set_value(("touchpad", "natural_scroll"), bool(v)))),
+                 setrow("FOCUS FOLLOWS MOUSE", switch(self.s.get("focus_follows_mouse"), lambda v: self.set_value(("focus_follows_mouse",), bool(v))),
+                        "niri only — Wayfire focuses on click" if IN_WF
+                        else "hovering a window focuses it (never scrolls the strip)")),
+            section("KEYS"),
+            card(setrow("HOTKEYS", button("鍵 KEYS PAGE", lambda: self.win.show_page("keys")), "change, turn off or add hotkeys"),
+                 setrow("EXTRA RULES", button("EDIT", self.edit_extra), "your own window-rules / outputs, kept across updates")),
+            spacing=4)
+
+    def edit_extra(self):
+        if not os.path.exists(EXTRA):
+            os.makedirs(os.path.dirname(EXTRA), exist_ok=True)
+            with open(EXTRA, "w") as f:
+                f.write("// Your own niri rules — appended to the rendered config. Top-level nodes only, e.g.\n"
+                        "// window-rule {\n//     match app-id=\"^firefox$\"\n//     default-column-width { proportion 0.66667; }\n// }\n")
+        editor = os.environ.get("EDITOR", "nano")
+        spawn(["foot", "--app-id", "shadow-edit", "sh", "-c",
+               f'{editor} "$1" && shadow-config --apply; printf "↵ close"; read _', "sh", EXTRA])
+
+
+class KeysPage(Page):
+    KEY, KANJI, TITLE = "keys", "鍵", "KEYS"
+
+    def build(self):
+        self.keys_mine = vbox()
+        self.keys_builtin = vbox()
+        self.keys_filter = Gtk.SearchEntry(placeholder_text="filter: key, name or action")
+        self.keys_filter.set_hexpand(True)
+        self.keys_filter.connect("search-changed", lambda *_: self.fill_keys())
+        head = hbox(section("YOUR HOTKEYS"), spacing=8)
+        head.get_first_child().set_hexpand(True)
+        add = button("+ ADD HOTKEY", lambda: self.bind_dialog(), "accent-btn")
+        add.set_valign(Gtk.Align.END)
+        head.append(add)
+        tools = hbox(button("SHOW ALL  Mod+Shift+/", lambda: bg(lambda: niri.try_action("show-hotkey-overlay"), lambda *_: None)),
+                     button("RESET TO DEFAULTS", self.reset_keys))
+        self.fill_keys()
+        return vbox(label("Hotkeys work in Wayfire (and niri, the fallback). Yours win over a built-in one on the same"
+                          " key; a niri action (e.g. toggle-overview) is translated for Wayfire." if IN_WF else
+                          "Hotkeys are niri binds. Yours win over a built-in one on the same key; the config is "
+                          "checked by niri before it is used.", "dim", wrap=True),
+                    tools, head, card(self.keys_mine),
+                    section("BUILT-IN"), self.keys_filter, card(self.keys_builtin), spacing=6)
+
+    @staticmethod
+    def _clear(box):
+        while (c := box.get_first_child()):
+            box.remove(c)
+
+    def fill_keys(self):
+        b = self.s["binds"]
+        self._clear(self.keys_mine)
+        self._clear(self.keys_builtin)
+        if not b["custom"]:
+            self.keys_mine.append(label("none yet — + ADD HOTKEY runs any command or niri action on a key", "dim"))
+        for i, c in enumerate(b["custom"]):
+            what = c.get("command") if c.get("type") != "action" else f"{c.get('action')} {c.get('arg', '')}".strip()
+            k = label(norm_key(c["key"]), "ok")
+            k.set_size_request(210, -1)
+            d = label(c.get("title") or what, "mono-big")
+            d.set_hexpand(True)
+            d.set_ellipsize(3)
+            row = hbox(k, d, button("EDIT", lambda i=i: self.bind_dialog(i)),
+                       button("DELETE", lambda i=i: self.del_bind(i)), spacing=12)
+            row.add_css_class("netrow")
+            self.keys_mine.append(row)
+
+        q = self.keys_filter.get_text().strip().lower()
+        dis = {key_id(k) for k in b["disabled"]}
+        rem = {key_id(k): v for k, v in b["remap"].items()}
+        mine = {key_id(c["key"]) for c in b["custom"]}
+        for t in binds.template_binds():
+            if q and q not in f"{t['key']} {t['title']} {t['action']}".lower():
+                continue
+            kid = key_id(t["key"])
+            off, moved, replaced = kid in dis, rem.get(kid), kid in mine and kid not in rem
+            k = label(moved or t["key"], "warn" if moved else ("dim" if off or replaced else "mono-big"))
+            k.set_size_request(210, -1)
+            k.set_tooltip_text(f"built-in key: {t['key']}")
+            d = label(t["title"] or t["action"], "dim" if off or replaced else "mono-big")
+            d.set_hexpand(True)
+            d.set_ellipsize(3)
+            d.set_tooltip_text(t["action"])
+            state = label("OFF" if off else ("REPLACED BY YOURS" if replaced else ("MOVED" if moved else "")), "dim")
+            acts = hbox(spacing=6)
+            acts.append(button("CHANGE KEY", lambda t=t: self.rebind_dialog(t["key"])))
+            if moved:
+                acts.append(button("RESTORE", lambda k=t["key"]: self.restore_key(k)))
+            acts.append(button("TURN ON" if off else "TURN OFF", lambda k=t["key"], o=off: self.toggle_builtin(k, o)))
+            row = hbox(k, d, state, acts, spacing=12)
+            row.add_css_class("netrow")
+            self.keys_builtin.append(row)
+
+    def keys_changed(self):
+        self.save(niri=True)
+        self.fill_keys()
+
+    def del_bind(self, i):
+        del self.s["binds"]["custom"][i]
+        self.keys_changed()
+
+    def toggle_builtin(self, key, is_off):
+        d = [k for k in self.s["binds"]["disabled"] if key_id(k) != key_id(key)]
+        if not is_off:
+            d.append(norm_key(key))
+        self.s["binds"]["disabled"] = d
+        self.keys_changed()
+
+    def restore_key(self, key):
+        self.s["binds"]["remap"] = {k: v for k, v in self.s["binds"]["remap"].items() if key_id(k) != key_id(key)}
+        self.keys_changed()
+
+    def reset_keys(self):
+        self.s["binds"] = copy.deepcopy(DEFAULTS["binds"])
+        self.keys_changed()
+
+    def owner_of(self, combo, skip_custom=None, skip_builtin=None):
+        """Who already uses this key? (text or None)"""
+        kid = key_id(combo)
+        for i, c in enumerate(self.s["binds"]["custom"]):
+            if i != skip_custom and key_id(c["key"]) == kid:
+                return "your hotkey " + (c.get("title") or c.get("command") or c.get("action", ""))
+        rem = {key_id(k): v for k, v in self.s["binds"]["remap"].items()}
+        dis = {key_id(k) for k in self.s["binds"]["disabled"]}
+        for t in binds.template_binds():
+            tk = key_id(t["key"])
+            if t["key"] == skip_builtin or tk in dis:
+                continue
+            if key_id(rem.get(tk, t["key"])) == kid:
+                return "built-in " + (t["title"] or t["action"])
+        return None
+
+    def key_recorder(self, initial, on_change):
+        """An entry you can type a combo into, plus RECORD: press the keys and it fills itself in."""
+        entry = Gtk.Entry(text=initial or "", placeholder_text="Mod+Shift+B", width_chars=22)
+        rec = Gtk.ToggleButton(label="● RECORD")
+
+        def pressed(_c, keyval, keycode, state):
+            if not rec.get_active():
+                return False
+            if keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R, Gdk.KEY_Control_L, Gdk.KEY_Control_R, Gdk.KEY_Alt_L,
+                          Gdk.KEY_Alt_R, Gdk.KEY_Super_L, Gdk.KEY_Super_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R,
+                          Gdk.KEY_ISO_Level3_Shift, Gdk.KEY_Hyper_L, Gdk.KEY_Hyper_R):
+                return True                     # wait for the real key
+            # the key without Shift applied: Mod+Shift+1, not Mod+Shift+exclam
+            ok, base, *_ = Gdk.Display.get_default().translate_key(keycode, 0, 0)
+            name = Gdk.keyval_name(Gdk.keyval_to_lower(base if ok else keyval)) or ""
+            mods = []
+            if state & Gdk.ModifierType.SUPER_MASK:
+                mods.append("Mod")
+            if state & Gdk.ModifierType.CONTROL_MASK:
+                mods.append("Ctrl")
+            if state & Gdk.ModifierType.ALT_MASK:
+                mods.append("Alt")
+            if state & Gdk.ModifierType.SHIFT_MASK:
+                mods.append("Shift")
+            entry.set_text(norm_key("+".join(mods + [name])))
+            rec.set_active(False)
+            return True
+
+        ctl = Gtk.EventControllerKey()
+        ctl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        ctl.connect("key-pressed", pressed)
+        rec.connect("toggled", lambda w: w.set_label("PRESS KEYS…" if w.get_active() else "● RECORD"))
+        entry.connect("changed", lambda e: on_change(e.get_text()))
+        # the compositor grabs combos it already uses (Mod+Tab, Mod+`) before an app sees them: RECORD can't
+        # catch those, typing them always works (Mod+Tab, Super+~, Mod+Shift+Grave are all understood)
+        return hbox(entry, rec, spacing=6), ctl, rec
+
+    def small_dialog(self, title):
+        dlg = Gtk.Window(transient_for=self.win, modal=True, title=title)
+        dlg.add_css_class("shadow")
+        dlg.set_default_size(560, -1)
+        box = vbox(label(title, "page-sub"), spacing=10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{side}")(20)
+        dlg.set_child(box)
+        return dlg, box
+
+    def rebind_dialog(self, builtin_key):
+        dlg, box = self.small_dialog(f"MOVE {builtin_key} TO ANOTHER KEY")
+        cur = {key_id(k): v for k, v in self.s["binds"]["remap"].items()}.get(key_id(builtin_key), "")
+        warn = label("", "warn", wrap=True)
+        warn.set_visible(False)
+        warn.connect("notify::label", lambda w, _p: w.set_visible(bool(w.get_label())))
+        state = {"key": cur}
+
+        def changed(text):
+            state["key"] = text
+            if text and not valid_key(text):
+                warn.set_label("▲ not a key combo — e.g. Mod+Shift+B, Ctrl+Alt+T, Mod+WheelScrollDown")
+            else:
+                o = self.owner_of(text, skip_builtin=builtin_key) if text else None
+                warn.set_label(" · ".join(filter(None, [
+                    key_note(text), f"▲ {norm_key(text)} is used by {o} — that one will be switched off" if o else ""])))
+
+        rec_box, ctl, rec = self.key_recorder(cur, changed)
+        dlg.add_controller(ctl)
+
+        def save(*_):
+            k = state["key"].strip()
+            if not valid_key(k):
+                warn.set_label("▲ enter or record a key first")
+                return
+            rm = {a: v for a, v in self.s["binds"]["remap"].items() if key_id(a) != key_id(builtin_key)}
+            if key_id(k) != key_id(builtin_key):
+                rm[norm_key(builtin_key)] = norm_key(k)
+            self.s["binds"]["remap"] = rm
+            dlg.close()
+            self.keys_changed()
+        box.append(setrow("NEW KEY", rec_box))
+        box.append(warn)
+        box.append(hbox(button("CANCEL", dlg.close), button("SAVE", save, "accent-btn")))
+        dlg.present()
+        rec.set_active(True)
+
+    def bind_dialog(self, index=None):
+        b = copy.deepcopy(self.s["binds"]["custom"][index]) if index is not None else {"key": "", "type": "command"}
+        dlg, box = self.small_dialog("EDIT HOTKEY" if index is not None else "ADD HOTKEY")
+        warn = label("", "warn", wrap=True)
+        warn.set_visible(False)
+        warn.connect("notify::label", lambda w, _p: w.set_visible(bool(w.get_label())))
+
+        def key_changed(text):
+            b["key"] = text
+            if text and not valid_key(text):
+                warn.set_label("▲ not a key combo — e.g. Mod+Shift+B, Ctrl+Alt+T, Mod+Tab, Mod+`, XF86AudioPlay")
+            else:
+                o = self.owner_of(text, skip_custom=index) if text else None
+                warn.set_label(" · ".join(filter(None, [key_note(text),
+                                                        f"▲ {norm_key(text)} is taken by {o} — yours will win" if o else ""])))
+
+        rec_box, ctl, rec = self.key_recorder(b.get("key"), key_changed)
+        dlg.add_controller(ctl)
+
+        cmd = Gtk.Entry(text=b.get("command", ""), placeholder_text="firefox   ·   foot htop   ·   any shell command")
+        cmd.set_hexpand(True)
+        actions = [(a, f"{a}  —  {t}") for a, _k, t in binds.NIRI_ACTIONS]
+        act_dd = dropdown(actions, b.get("action", actions[0][0]), lambda v: (b.__setitem__("action", v), sync()))
+        arg = Gtk.Entry(text=str(b.get("arg", "")), placeholder_text="3   ·   +10%")
+        title = Gtk.Entry(text=b.get("title", ""), placeholder_text="shown in the Mod+F1 overlay (optional)")
+        title.set_hexpand(True)
+        locked = Gtk.CheckButton(label="also works on the lock screen", active=bool(b.get("locked")))
+        norep = Gtk.CheckButton(label="don't repeat while held", active=bool(b.get("no_repeat")))
+
+        cmd_row = setrow("COMMAND", cmd)
+        act_row = setrow("ACTION", act_dd)
+        arg_row = setrow("ARGUMENT", arg)
+
+        def sync():
+            is_act = b.get("type") == "action"
+            cmd_row.set_visible(not is_act)
+            act_row.set_visible(is_act)
+            if is_act and not b.get("action"):
+                b["action"] = actions[0][0]
+            arg_row.set_visible(is_act and binds.ACTION_KIND.get(b.get("action")) is not None)
+
+        type_dd = dropdown([("command", "RUN A COMMAND"), ("action", "NIRI ACTION")], b.get("type", "command"),
+                           lambda v: (b.__setitem__("type", v), sync()))
+
+        def save(*_):
+            b.update(command=cmd.get_text().strip(), arg=arg.get_text().strip(), title=title.get_text().strip(),
+                     locked=locked.get_active(), no_repeat=norep.get_active())
+            if b.get("type") != "action":
+                b.pop("action", None)
+                b.pop("arg", None)
+            else:
+                b.pop("command", None)
+            b["key"] = norm_key(b.get("key"))
+            if not binds.bind_line(b):
+                warn.set_label("▲ needs a key and a command — or an action (and its argument)")
+                return
+            clean = {k: v for k, v in b.items() if v not in ("", False, None)}
+            custom = [c for i, c in enumerate(self.s["binds"]["custom"])
+                      if i != index and key_id(c["key"]) != key_id(b["key"])]
+            pos = index if index is not None and index <= len(custom) else len(custom)
+            custom.insert(pos, clean)
+            self.s["binds"]["custom"] = custom
+            dlg.close()
+            self.keys_changed()
+
+        for w in (setrow("KEY", rec_box), warn, setrow("DOES", type_dd), cmd_row, act_row, arg_row,
+                  setrow("TITLE", title), locked, norep,
+                  hbox(button("CANCEL", dlg.close), button("SAVE", save, "accent-btn"))):
+            box.append(w)
+        cmd.connect("activate", save)
+        sync()
+        dlg.present()
+        if index is None:
+            rec.set_active(True)
+
+
+class SoundPage(Page):
+    KEY, KANJI, TITLE = "sound", "音", "SOUND"
+
+    def probe(self):
+        out = {}
+        for title, target in (("OUTPUT", "@DEFAULT_AUDIO_SINK@"), ("INPUT", "@DEFAULT_AUDIO_SOURCE@")):
+            kind = "sinks" if title == "OUTPUT" else "sources"
+            out[title] = (self.wp_volume(target), self.pa_devices(kind),
+                          sh(["pactl", "get-default-sink" if title == "OUTPUT" else "get-default-source"]))
+        return out
+
+    def build(self):
+        self.sound_box = vbox(spacing=4)
+        self.fill_sound(self.data)
+        return vbox(self.sound_box,
+                    section("MORE"),
+                    card(setrow("MIXER", button("OPEN PAVUCONTROL", lambda: spawn(["pavucontrol"])),
+                                "per-app volume, profiles, ports")),
+                    spacing=4)
+
+    @staticmethod
+    def wp_volume(target):
+        out = sh(["wpctl", "get-volume", target])
+        m = re.search(r"Volume:\s*([\d.]+)", out)
+        return (float(m.group(1)) if m else 0.0), ("MUTED" in out), bool(out)
+
+    def fill_sound(self, data):
+        while (c := self.sound_box.get_first_child()):
+            self.sound_box.remove(c)
+        for title, target in (("OUTPUT", "@DEFAULT_AUDIO_SINK@"), ("INPUT", "@DEFAULT_AUDIO_SOURCE@")):
+            (vol, muted, ok), devs, default = data.get(title) or ((0.0, False, False), [], "")
+            self.sound_box.append(section(title))
+            if not ok:
+                self.sound_box.append(card(label("no device (is PipeWire running?)", "dim")))
+                continue
+            sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+            sc.set_value(round(vol * 100))
+            sc.set_size_request(300, -1)
+            sc.set_draw_value(True)
+            sc.connect("value-changed", lambda w, t=target: spawn(["wpctl", "set-volume", "-l", "1.0", t,
+                                                                    f"{int(w.get_value())}%"]))
+            mute = switch(muted, lambda v, t=target: spawn(["wpctl", "set-mute", t, "1" if v else "0"]))
+            rows = [setrow("VOLUME", sc), setrow("MUTE", mute)]
+            if devs:
+                rows.insert(0, setrow("DEVICE", dropdown(devs, default, lambda v, k=title: spawn(
+                    ["pactl", "set-default-sink" if k == "OUTPUT" else "set-default-source", v]))))
+            self.sound_box.append(card(*rows))
+
+    @staticmethod
+    def pa_devices(kind):
+        raw = sh(["pactl", "-f", "json", "list", kind])
+        try:
+            items = json.loads(raw) if raw else []
+        except ValueError:
+            return []
+        return [(d["name"], d.get("description") or d["name"]) for d in items
+                if not d["name"].endswith(".monitor")]
+
+
+class NetworkPage(Page):
+    KEY, KANJI, TITLE = "network", "網", "NETWORK"
+
+    def probe(self):
+        return {"wifi": sh(["nmcli", "radio", "wifi"]) == "enabled",
+                "status": sh([os.path.join(HERE, "shadow-wifi"), "status"])}
+
+    def build(self):
+        wifi_on = self.data.get("wifi", False)
+        self.net_status = label(self.data.get("status") or "—", "ok")
+        self.net_list = vbox()
+        top = card(setrow("WI-FI", switch(wifi_on, self.set_wifi)),
+                   setrow("CONNECTED", self.net_status),
+                   setrow("CAMPUS", hbox(button("UC-SECURE", lambda: term("shadow-net", "sh", "-c",
+                                                 "shadow-wifi campus ucalgary; read -rp '↵ close' _")),
+                                         button("EDUROAM", lambda: term("shadow-net", "sh", "-c",
+                                                 "shadow-wifi campus eduroam; read -rp '↵ close' _"))),
+                          "PEAP / MSCHAPv2, asks for user + password"),
+                   setrow("TROUBLE", hbox(button("REPAIR", lambda: term("shadow-net", "sh", "-c",
+                                                 "shadow-wifi repair; read -rp '↵ close' _")),
+                                          button("ADVANCED", lambda: spawn(["nm-connection-editor"]))),
+                          "repair ladder · NetworkManager editor"))
+        head = hbox(section("NETWORKS"), spacing=8)
+        head.get_first_child().set_hexpand(True)
+        rescan = button("RESCAN", self.scan_wifi)
+        rescan.set_valign(Gtk.Align.END)
+        head.append(rescan)
+        self.scan_wifi(rescan=False)
+        return vbox(section("STATUS"), top, head, card(self.net_list), spacing=4)
+
+    def set_wifi(self, on):
+        bg(lambda: run_ok(["nmcli", "radio", "wifi", "on" if on else "off"]),
+           lambda r: (self.notify("■ Wi-Fi " + ("on" if on else "off")) if r[0] else self.notify("▲ " + r[1], True),
+                      GLib.timeout_add(2500, lambda: (self.scan_wifi(False), False)[1])))
+
+    def scan_wifi(self, rescan=True):
+        while (c := self.net_list.get_first_child()):
+            self.net_list.remove(c)
+        self.net_list.append(label("scanning…", "dim"))
+
+        def work():
+            # everything that waits on NetworkManager runs here, off the window's thread
+            raw = sh(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                      "--rescan", "yes" if rescan else "auto"], timeout=20)
+            return {"raw": raw, "status": sh([os.path.join(HERE, "shadow-wifi"), "status"]),
+                    "known": set(sh(["nmcli", "-t", "-f", "NAME", "connection", "show"]).splitlines())}
+        bg(work, self.fill_wifi)
+
+    def fill_wifi(self, data):
+        raw, known = data["raw"], data["known"]
+        while (c := self.net_list.get_first_child()):
+            self.net_list.remove(c)
+        self.net_status.set_label(data["status"] or "—")
+        if not raw:
+            self.net_list.append(label("no networks (Wi-Fi off or no adapter)", "dim"))
+            return
+        nets = {}
+        for line in raw.splitlines():
+            parts = re.split(r"(?<!\\):", line)
+            if len(parts) < 4:
+                continue
+            inuse, ssid, sig, sec = parts[0], parts[1].replace("\\:", ":"), parts[2], ":".join(parts[3:])
+            if not ssid:
+                continue
+            sig = int(sig) if sig.isdigit() else 0
+            if ssid not in nets or inuse == "*" or sig > nets[ssid][1]:
+                nets[ssid] = (inuse == "*", sig, sec)
+        for ssid, (active, sig, sec) in sorted(nets.items(), key=lambda kv: (not kv[1][0], -kv[1][1])):
+            bars = "▂▄▆█"[: max(1, min(4, sig // 25 + 1))]
+            l1 = label(("★ " if active else "  ") + ssid, "mono-big" if not active else "ok")
+            l1.set_hexpand(True)
+            meta = label(f"{bars:<4} {sig:>3}%  {sec or 'OPEN'}{'  · SAVED' if ssid in known else ''}", "dim")
+            if active:
+                act = button("DISCONNECT", lambda s=ssid: self.wifi_down(s))
+            else:
+                act = button("CONNECT", lambda s=ssid, e=sec, k=(ssid in known): self.wifi_connect(s, e, k))
+            r = hbox(l1, meta, act, spacing=14)
+            r.add_css_class("netrow")
+            self.net_list.append(r)
+
+    def wifi_down(self, ssid):
+        bg(lambda: run_ok(["nmcli", "connection", "down", "id", ssid]),
+           lambda r: (self.notify("■ disconnected" if r[0] else "▲ " + r[1], not r[0]), self.scan_wifi(False)))
+
+    def wifi_connect(self, ssid, sec, known):
+        if "802.1X" in sec and not known:
+            self.notify("enterprise network — use UC-SECURE / EDUROAM above, or ADVANCED")
+            return
+        if known or not sec or sec in ("--",):
+            cmd = ["nmcli", "connection", "up", "id", ssid] if known else ["nmcli", "device", "wifi", "connect", ssid]
+            self.notify(f"connecting to {ssid}…")
+            bg(lambda: run_ok(cmd, timeout=45), lambda r: self._connected(ssid, r))
+            return
+        self.ask_password(ssid)
+
+    def _connected(self, ssid, r):
+        ok, msg = r
+        self.notify(f"■ connected to {ssid}" if ok else "▲ " + msg, bad=not ok)
+        self.scan_wifi(False)
+
+    def ask_password(self, ssid):
+        dlg = Gtk.Window(transient_for=self.win, modal=True, title=f"網 {ssid}")
+        dlg.add_css_class("shadow")
+        dlg.set_default_size(420, -1)
+        pw = Gtk.PasswordEntry(show_peek_icon=True)
+        pw.set_hexpand(True)
+
+        def go(*_):
+            secret = pw.get_text()
+            dlg.close()
+            self.notify(f"connecting to {ssid}…")
+            bg(lambda: run_ok(["nmcli", "device", "wifi", "connect", ssid, "password", secret], timeout=45),
+               lambda r: self._connected(ssid, r))
+        pw.connect("activate", go)
+        box = vbox(label(f"PASSWORD FOR {ssid}", "page-sub"), pw,
+                   hbox(button("CANCEL", dlg.close), button("CONNECT", go, "accent-btn")), spacing=12)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(20)
+        box.set_margin_end(20)
+        dlg.set_child(box)
+        dlg.present()
+        pw.grab_focus()
+
+
+class BluetoothPage(Page):
+    KEY, KANJI, TITLE = "bluetooth", "藍", "BLUETOOTH"
+
+    def probe(self):
+        return {"powered": "Powered: yes" in sh(["bluetoothctl", "show"], timeout=4)}
+
+    def build(self):
+        powered = self.data.get("powered", False)
+        self.bt_list = vbox()
+        head = hbox(section("DEVICES"), spacing=8)
+        head.get_first_child().set_hexpand(True)
+        scan = button("SCAN 10 S", self.bt_scan)
+        scan.set_valign(Gtk.Align.END)
+        head.append(scan)
+        self.bt_fill()
+        return vbox(section("ADAPTER"),
+                    card(setrow("BLUETOOTH", switch(powered, self.bt_power)),
+                         setrow("MORE", button("OPEN bluetoothctl", lambda: term("shadow-bt", "bluetoothctl")),
+                                "pairing PINs, trust, advanced")),
+                    head, card(self.bt_list), spacing=4)
+
+    def bt_power(self, on):
+        def work():
+            if on:
+                sh(["rfkill", "unblock", "bluetooth"])
+            return run_ok(["bluetoothctl", "power", "on" if on else "off"])
+        bg(work,
+           lambda r: (self.notify("■ Bluetooth " + ("on" if on else "off")) if r[0] else self.notify("▲ " + r[1], True),
+                      self.bt_fill()))
+
+    def bt_scan(self):
+        self.notify("scanning for 10 s…")
+        bg(lambda: sh(["bluetoothctl", "--timeout", "10", "scan", "on"], timeout=15), lambda _r: self.bt_fill())
+
+    def bt_fill(self):
+        while (c := self.bt_list.get_first_child()):
+            self.bt_list.remove(c)
+
+        def work():
+            devs = []
+            paired = {ln.split(" ", 2)[1] for ln in sh(["bluetoothctl", "devices", "Paired"]).splitlines()
+                      if ln.startswith("Device ")}
+            for ln in sh(["bluetoothctl", "devices"]).splitlines():
+                p = ln.split(" ", 2)
+                if len(p) < 3 or p[0] != "Device":
+                    continue
+                info = sh(["bluetoothctl", "info", p[1]])
+                devs.append((p[1], p[2], "Connected: yes" in info, p[1] in paired or "Paired: yes" in info))
+            return devs
+
+        def done(devs):
+            while (c := self.bt_list.get_first_child()):
+                self.bt_list.remove(c)
+            if not devs:
+                self.bt_list.append(label("no devices — turn Bluetooth on and SCAN", "dim"))
+                return
+            for mac, name, conn, paired in sorted(devs, key=lambda d: (not d[2], not d[3], d[1])):
+                l1 = label(("★ " if conn else "  ") + name, "ok" if conn else "mono-big")
+                l1.set_hexpand(True)
+                st = label("CONNECTED" if conn else ("PAIRED" if paired else "NEW"), "dim")
+                acts = hbox(spacing=6)
+                if conn:
+                    acts.append(button("DISCONNECT", lambda m=mac: self.bt_do(["disconnect", m])))
+                elif paired:
+                    acts.append(button("CONNECT", lambda m=mac: self.bt_do(["connect", m])))
+                else:
+                    acts.append(button("PAIR", lambda m=mac: self.bt_pair(m), "accent-btn"))
+                if paired:
+                    acts.append(button("FORGET", lambda m=mac: self.bt_do(["remove", m])))
+                r = hbox(l1, st, acts, spacing=14)
+                r.add_css_class("netrow")
+                self.bt_list.append(r)
+        self.bt_list.append(label("reading…", "dim"))
+        bg(work, done, lambda _e: done([]))
+
+    def bt_do(self, args):
+        bg(lambda: run_ok(["bluetoothctl", *args], timeout=25),
+           lambda r: (self.notify(("■ " if r[0] else "▲ ") + (r[1].splitlines()[-1] if r[1] else args[0]), not r[0]),
+                      self.bt_fill()))
+
+    def bt_pair(self, mac):
+        self.notify("pairing…")
+        bg(lambda: run_ok(["sh", "-c", f"bluetoothctl pair {mac} && bluetoothctl trust {mac} && bluetoothctl connect {mac}"],
+                          timeout=40),
+           lambda r: (self.notify("■ paired" if r[0] else "▲ pairing failed — try bluetoothctl", not r[0]), self.bt_fill()))
+
+
+class PowerPage(Page):
+    KEY, KANJI, TITLE = "power", "電", "POWER"
+
+    def probe(self):
+        return {"prof": sh(["powerprofilesctl", "get"]), "bl": sh(["brightnessctl", "-m"]),
+                "bat": sh("cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n1"),
+                "limit": sh("cat /sys/class/power_supply/BAT*/charge_control_end_threshold 2>/dev/null | head -n1")}
+
+    def build(self):
+        prof = self.data.get("prof", "")
+        pbox = hbox(spacing=6)
+        group = None
+        for val, text in (("power-saver", "QUIET"), ("balanced", "BALANCED"), ("performance", "PERFORMANCE")):
+            b = Gtk.ToggleButton(label=text)
+            if group:
+                b.set_group(group)
+            else:
+                group = b
+            b.set_active(prof == val)
+            b.connect("toggled", lambda w, v=val: w.get_active() and self.set_profile(v))
+            pbox.append(b)
+
+        rows = [setrow("PROFILE", pbox if prof else label("power-profiles-daemon isn't running", "dim"),
+                       "power-profiles-daemon")]
+        bl = self.data.get("bl", "")
+        if bl:
+            try:
+                pct = int(bl.split(",")[3].rstrip("%"))
+            except (IndexError, ValueError):
+                pct = 50
+            sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+            sc.set_value(pct)
+            sc.set_size_request(300, -1)
+            sc.set_draw_value(True)
+            sc.connect("value-changed", lambda w: spawn(["brightnessctl", "-q", "set", f"{int(w.get_value())}%"]))
+            rows.append(setrow("BRIGHTNESS", sc))
+
+        bat, limit = self.data.get("bat", ""), self.data.get("limit", "")
+        batt = [setrow("BATTERY", label(f"{bat}%" if bat else "no battery", "mono-big"))]
+        if limit:
+            batt.append(setrow("CHARGE LIMIT", label(f"{limit} %", "dim"), "set by the firmware or the system"))
+        return vbox(section("PERFORMANCE"), card(*rows),
+                    section("LOCK"),
+                    card(setrow("LOCK NOW", button("施錠 LOCK", lambda: spawn(["qs", "-c", "shadow-vapor", "ipc", "call", "lock", "lock"])),
+                                "Super+Alt+L · locks by itself after 10 minutes idle")),
+                    section("BATTERY"), card(*batt),
+                    section("SESSION"),
+                    card(setrow("SUSPEND", button("SUSPEND", lambda: spawn(["systemctl", "suspend"]))),
+                         setrow("RESTART", button("REBOOT", lambda: self.confirm("Reboot now?", ["systemctl", "reboot"]))),
+                         setrow("SHUT DOWN", button("POWER OFF", lambda: self.confirm("Power off now?", ["systemctl", "poweroff"]))),
+                         setrow("LOG OUT", button("退出 LOG OUT", lambda: self.confirm("Log out of Shadow Vapor?", ["niri", "msg", "action", "quit", "-s"])))),
+                    spacing=4)
+
+    def set_profile(self, v):
+        bg(lambda: run_ok(["powerprofilesctl", "set", v]),
+           lambda r: (self.notify(("■ profile " + v) if r[0] else "▲ " + r[1], not r[0])))
+
+    def confirm(self, text, cmd):
+        dlg = Gtk.AlertDialog(message=text, buttons=["CANCEL", "YES"], cancel_button=0, default_button=0)
+
+        def done(d, res):
+            try:
+                if d.choose_finish(res) == 1:
+                    spawn(cmd)
+            except GLib.Error:
+                pass
+        dlg.choose(self.win, None, done)
+
+
+class SystemPage(Page):
+    KEY, KANJI, TITLE = "system", "系", "SYSTEM"
+
+    def build(self):
+        info = card(label("reading…", "dim"))
+        self.sys_info = info
+
+        def work():
+            os_name = sh(". /etc/os-release && echo \"$PRETTY_NAME\"")
+            mem = sh("free -h | awk '/^Mem/{print $3\" / \"$2}'")
+            pk = sh("dpkg-query -f '.\\n' -W 2>/dev/null | wc -l")
+            # NVIDIA (also the DGX Spark's built-in GB10) first, then whatever else lspci calls a display
+            nv = sh(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"]).splitlines()
+            gpus = [ln.replace(", ", "  · driver ") for ln in nv] or \
+                [ln.split(": ", 1)[-1] for ln in sh("lspci 2>/dev/null | grep -iE 'vga|3d|display'").splitlines()]
+            gpu_rows = [(f"GPU {i}" if len(gpus) > 1 else "GPU", g) for i, g in enumerate(gpus, 1)] or [("GPU", "")]
+            cpu = sh("awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo")
+            return [("HOST", os.uname().nodename), ("OS", os_name), ("KERNEL", os.uname().release),
+                    ("NIRI", sh(["niri", "--version"])), ("QUICKSHELL", sh(["qs", "--version"]).split("\n")[0]),
+                    ("CPU", cpu), *gpu_rows, ("MEMORY", mem),
+                    ("PACKAGES", pk), ("UPTIME", sh(["uptime", "-p"]).replace("up ", "")),
+                    ("SHADOW VAPOR", VERSION)]
+
+        def done(rows):
+            while (c := info.get_first_child()):
+                info.remove(c)
+            for k, v in rows:
+                info.append(setrow(k, label(v or "—", "dim", selectable=True)))
+
+        def failed(e):
+            while (c := info.get_first_child()):
+                info.remove(c)
+            info.append(label(f"couldn't read this machine's details: {e}", "dim"))
+        bg(work, done, failed)
+
+        def rerender():
+            r = compositor.apply_all(self.s)
+            self.notify(r.line(), bad=not r.ok)
+
+        return vbox(section("THIS MACHINE"), info,
+                    section("MAINTENANCE"),
+                    card(setrow("CHECK", button("RUN CHECK", lambda: term("shadow-check", "sh", "-c", f'"{VAPOR}" check; printf "↵ close"; read _')),
+                                "shadow-vapor check: what's installed, the login screen, NVIDIA"),
+                         setrow("処理 TASKS", button("OPEN", lambda: term("shadow-tasks", "btop" if shutil.which("btop") else "top"))),
+                         setrow("NIRI SETTINGS", button("WRITE AGAIN", rerender), compositor.niri_out())),
+                    spacing=4)
+
+class UpdatePage(Page):
+    """更新 UPDATE: Ubuntu's updates (apt, snap, Flatpak) and Shadow Vapor itself. The install runs in a
+    terminal window, where apt shows its progress and asks for the password."""
+    KEY, KANJI, TITLE = "update", "更", "UPDATE"
+    UPD = os.path.join(HERE, "shadow-update")
+
+    def build(self):
+        self.upd_status = label("reading…", "dim")
+        self.upd_list = vbox()
+        top = card(setrow("READY", self.upd_status),
+                   setrow("NOW", hbox(button("CHECK", self.check), button("INSTALL", self.install, "accent-btn")),
+                          "apt, snap and Flatpak"),
+                   setrow("SHADOW VAPOR", button("UPDATE SHADOW VAPOR", self.self_update),
+                          "the newest version from GitHub; on an Arm computer niri and Quickshell are rebuilt"))
+        self.check(refresh=False)
+        return vbox(section("UPDATES"), top, section("PACKAGES"), card(self.upd_list), spacing=4)
+
+    def check(self, refresh=True):
+        self.upd_status.set_label("checking…" if refresh else "reading…")
+
+        def work():
+            if refresh:
+                sh([self.UPD, "--refresh"], timeout=180)
+            cache = os.path.join(paths.state_dir(), "updates.list")
+            try:
+                with open(cache) as f:
+                    return [ln.rstrip("\n") for ln in f if ln.strip()]
+            except OSError:
+                return None
+        bg(work, self.fill)
+
+    def fill(self, lines):
+        while (c := self.upd_list.get_first_child()):
+            self.upd_list.remove(c)
+        if lines is None:
+            self.upd_status.set_label("not checked yet — press CHECK")
+            return
+        kernel = any(re.match(r"linux-(image|modules|nvidia|generic)", ln) for ln in lines)
+        self.upd_status.set_label(f"{len(lines)} ready" + (" · kernel included: reboot afterwards" if kernel else "")
+                                  if lines else "up to date")
+        for ln in lines[:60]:
+            self.upd_list.append(label(ln, "dim", selectable=True))
+        if len(lines) > 60:
+            self.upd_list.append(label(f"… and {len(lines) - 60} more", "dim"))
+
+    def install(self):
+        term("shadow-update", self.UPD, "--install")
+        self.notify("■ updating in the terminal window — CHECK again when it's done")
+
+    def self_update(self):
+        term("shadow-update", "sh", "-c", f'"{VAPOR}" update; printf "\\n↵ close"; read _')
+
+
+PAGES = [DisplayPage, InputPage, KeysPage, SoundPage, NetworkPage, BluetoothPage, PowerPage, UpdatePage,
+         SystemPage]
+
+
+class Settings(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="設定 SETTINGS — Shadow Vapor")
+        self.add_css_class("shadow")
+        self.set_default_size(1080, 720)
+        self.s = settings.load()
+        self.base = copy.deepcopy(self.s)     # what is on disk as far as this window knows (see save())
+        self._apply_id = 0
+        self._css_provider = None
+        self.update_accent_css()
+        # another program may change settings.json while this window is open: follow it
+        self._monitors = []
+        self._watch(settings.path(), self._on_settings_changed)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        side = vbox(label("設定 SETTINGS", "brand"), label("SHADOW VAPOR", "brand-sub"))
+        side.add_css_class("sidebar")
+        side.set_size_request(220, -1)
+        self.nav = Gtk.ListBox()
+        self.nav.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.nav.add_css_class("sidebar")
+        for page in PAGES:
+            row = Gtk.ListBoxRow()
+            row.set_child(label(f"{page.KANJI}  {page.TITLE}"))
+            row.key = page.KEY
+            self.nav.append(row)
+        self.nav.connect("row-selected", self.on_nav)
+        side.append(self.nav)
+        spacer = Gtk.Box(vexpand=True)
+        side.append(spacer)
+        side.append(label("ESC CLOSE · CTRL+Q QUIT", "brand-sub"))
+        root.append(side)
+
+        right = Gtk.Overlay()
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
+        self.stack.set_hexpand(True)
+        right.set_child(self.stack)
+        self.toast = label("", "toast", xalign=0.5)
+        self.toast.set_halign(Gtk.Align.CENTER)
+        self.toast.set_valign(Gtk.Align.END)
+        self.toast.set_margin_bottom(18)
+        self.toast.set_visible(False)
+        right.add_overlay(self.toast)
+        root.append(right)
+        self.set_child(root)
+        self.pages = {}                 # key → Page, made on first view
+
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self.on_key)
+        self.add_controller(keys)
+
+    # ---- plumbing
+    def update_accent_css(self):
+        """Re-load the style sheet so @accent follows the colour picked on this page right away."""
+        disp = Gdk.Display.get_default()
+        if self._css_provider:
+            Gtk.StyleContext.remove_provider_for_display(disp, self._css_provider)
+        self._css_provider = gtkboot.apply_css(CSS)      # @accent: defined by apply_css from the settings
+
+    def on_key(self, _c, keyval, _code, state):
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        if keyval in (Gdk.KEY_q, Gdk.KEY_w) and state & Gdk.ModifierType.CONTROL_MASK:
+            self.close()
+            return True
+        return False
+
+    def notify(self, text, bad=False):
+        self.toast.set_label(text.splitlines()[0][:140] if text else "")
+        if bad:
+            self.toast.add_css_class("bad")
+        else:
+            self.toast.remove_css_class("bad")
+        self.toast.set_visible(True)
+        if getattr(self, "_toast_id", 0):
+            GLib.source_remove(self._toast_id)
+        self._toast_id = GLib.timeout_add(2600 if not bad else 6000, self._hide_toast)
+
+    def _hide_toast(self):
+        self.toast.set_visible(False)
+        self._toast_id = 0
+        return False
+
+    def save(self, niri=False):
+        """Write what this window changed (other programs' changes since it opened stay), and with
+        niri=True re-render the compositor configs a moment later (one render for a burst of changes)."""
+        try:
+            settings.save(self.s, self.base)
+        except settings.SettingsError as e:
+            self.notify(f"▲ {e}", bad=True)
+            return
+        self.base = copy.deepcopy(self.s)
+        if niri:
+            if self._apply_id:
+                GLib.source_remove(self._apply_id)
+            self._apply_id = GLib.timeout_add(450, self._apply_now)
+
+    def _apply_now(self):
+        """Render the compositor configs in a thread (niri validate can take a moment)."""
+        self._apply_id = 0
+        snapshot = copy.deepcopy(self.s)
+        bg(lambda: compositor.apply_all(snapshot), self._applied,
+           lambda e: self._applied(compositor.Result(False, f"configs not written: {e}")))
+        return False
+
+    def _applied(self, r):
+        self.notify(r.line(), bad=not r.ok)
+        if not r.ok:
+            print(r.message, file=sys.stderr)
+
+    def set_value(self, keys, value):
+        """Set one setting (keys: the path, e.g. ("touchpad", "tap")), save it and re-render the configs."""
+        d = self.s
+        for k in keys[:-1]:
+            d = d.setdefault(k, {})
+        d[keys[-1]] = value
+        self.save(niri=True)
+
+    def adopt(self, key, value):
+        """A setting another program already saved (uimode.set_ui, shadow-wallpaper): take it over
+        without writing it again."""
+        self.s[key] = copy.deepcopy(value)
+        self.base[key] = copy.deepcopy(value)
+
+    def show_page(self, key):
+        for i, page in enumerate(PAGES):
+            if page.KEY == key:
+                self.nav.select_row(self.nav.get_row_at_index(i))
+                return
+        self.nav.select_row(self.nav.get_row_at_index(0))
+
+    def on_nav(self, _lb, row):
+        if not row:
+            return
+        key = row.key
+        if key not in self.pages:
+            cls = next(c for c in PAGES if c.KEY == key)
+            pg = self.pages[key] = cls(self)
+            head = vbox(label(f"{cls.KANJI} {cls.TITLE}", "page-title"), spacing=2)
+            page = vbox(head, spacing=6)
+            if type(pg).probe is Page.probe:
+                page.append(pg.build())
+            else:                       # read the slow tools in a thread; "reading…" until then
+                wait = label("reading…", "dim")
+                page.append(wait)
+
+                def ready(data, pg=pg, page=page, wait=wait):
+                    page.remove(wait)
+                    pg.data = data
+                    page.append(pg.build())
+                bg(pg.probe, ready, lambda _e, ready=ready: ready({}))
+            page.set_margin_top(26)
+            page.set_margin_bottom(40)
+            page.set_margin_start(32)
+            page.set_margin_end(32)
+            sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            sc.set_child(page)
+            self.stack.add_named(sc, key)
+        self.stack.set_visible_child_name(key)
+
+    # ---- following other programs' changes
+    def _watch(self, path, cb):
+        try:
+            f = Gio.File.new_for_path(path)
+            m = (f.monitor_directory if os.path.isdir(path) else f.monitor_file)(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        except GLib.Error:
+            return
+        pending = {"id": 0}
+
+        def fire():
+            pending["id"] = 0
+            cb()
+            return False
+
+        def changed(*_a):
+            if not pending["id"]:                    # bursts of events → one refresh
+                pending["id"] = GLib.timeout_add(300, fire)
+        m.connect("changed", changed)
+        self._monitors.append(m)
+
+    def _on_settings_changed(self):
+        """Another program wrote settings.json: take over what it changed (this window saves every change
+        at once, so nothing of ours is pending)."""
+        fresh = settings.load()
+        for k, v in fresh.items():
+            if self.s.get(k) == self.base.get(k):
+                self.s[k] = copy.deepcopy(v)
+                self.base[k] = copy.deepcopy(v)
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.shadowvapor.Settings",
+                         flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.win = None
+
+    def do_command_line(self, cmdline):
+        args = cmdline.get_arguments()[1:]
+        page = None
+        for i, a in enumerate(args):
+            if a.startswith("--page="):
+                page = a.split("=", 1)[1]
+            elif a == "--page" and i + 1 < len(args):
+                page = args[i + 1]
+        if not self.win:
+            gtkboot.shadow_icons()
+            try:
+                self.win = Settings(self)
+            except Exception:  # noqa: BLE001
+                GUARD.fail("設定 SETTINGS crashed while opening")
+            self.win.connect("close-request", lambda *_: (self.quit(), False)[1])
+        self.win.show_page(page or "display")
+        self.win.present()
+        return 0
+
+    def do_activate(self):
+        """Started over D-Bus (a launcher activating org.shadowvapor.Settings) instead of from a command
+        line: open the window too, rather than starting with nothing on screen."""
+        if not self.win:
+            gtkboot.shadow_icons()
+            try:
+                self.win = Settings(self)
+            except Exception:  # noqa: BLE001
+                GUARD.fail("設定 SETTINGS crashed while opening")
+            self.win.connect("close-request", lambda *_: (self.quit(), False)[1])
+            self.win.show_page("display")
+        self.win.present()
+
+
+if __name__ == "__main__":
+    GLib.set_prgname("org.shadowvapor.Settings")
+    sys.exit(App().run(sys.argv))

@@ -13,8 +13,8 @@ input {
     }
 
     touchpad {
-        tap
-        natural-scroll
+        // set in Settings (shadow-vapor-settings.kdl): tap
+        // set in Settings (shadow-vapor-settings.kdl): natural-scroll
     }
 }
 
@@ -110,6 +110,8 @@ binds {
     Mod+Shift+T hotkey-overlay-title="Turn the touchscreen on or off" { spawn "qs" "-c" "shadow-vapor" "ipc" "call" "touch" "toggle"; }
     Mod+B hotkey-overlay-title="Show or hide the bottom buttons" { spawn "qs" "-c" "shadow-vapor" "ipc" "call" "keys" "toggle"; }
     Super+Alt+L hotkey-overlay-title="Lock the screen" { spawn "qs" "-c" "shadow-vapor" "ipc" "call" "lock" "lock"; }
+    Mod+Space hotkey-overlay-title="All apps (始 START)" { spawn "shadow-apps"; }
+    Mod+S hotkey-overlay-title="Settings: screens, keys, sound, network, updates" { spawn "shadow-settings"; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
     // Note: the entire command goes as a single argument. It's passed verbatim to `sh -c`.
@@ -378,3 +380,6 @@ binds {
 
 // The Touch button at the bottom of the screen writes this file.
 include optional=true "shadow-vapor-touch.kdl"
+
+// Settings (Mod+S) writes its choices into this file: keyboard, touchpad, screens, your hotkeys
+include optional=true "shadow-vapor-settings.kdl"

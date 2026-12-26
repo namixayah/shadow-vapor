@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings (Shadow Vapor)
+Comment=Screens, keyboard, hotkeys, sound, network, Bluetooth, power and updates
+Exec=shadow-settings
+Icon=preferences-system
+Categories=Settings;System;
+Keywords=display;screen;scale;keyboard;touchpad;hotkeys;sound;wifi;bluetooth;update;
+StartupWMClass=org.shadowvapor.Settings

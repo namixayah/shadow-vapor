@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# shadow-update — Ubuntu's updates for Shadow Vapor's Settings → 更新 UPDATE.
+#   shadow-update --refresh   ask apt (and snap, Flatpak) what's waiting; the list goes to the cache file
+#   shadow-update --check     print that list
+#   shadow-update --install   install everything (asks for the password; run it in a terminal)
+set -uo pipefail
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor"
+LIST="$STATE/updates.list"
+mkdir -p "$STATE"
+
+refresh() {
+  local tmp; tmp=$(mktemp)
+  # apt's list from its last refresh (apt-get update needs root; the system does that on a timer)
+  LC_ALL=C apt list --upgradable 2>/dev/null | awk -F'[/ ]' 'NR>1 && $1 {print $1" → "$3}' >> "$tmp"
+  if command -v snap >/dev/null; then
+    LC_ALL=C snap refresh --list 2>/dev/null | awk 'NR>1 {print "snap: "$1" → "$2}' >> "$tmp"
+  fi
+  if command -v flatpak >/dev/null; then
+    flatpak remote-ls --updates --columns=application,version 2>/dev/null | awk '{print "flatpak: "$1" → "$2}' >> "$tmp"
+  fi
+  mv "$tmp" "$LIST"
+}
+
+install() {
+  echo "==> Ubuntu packages"
+  sudo apt-get update && sudo apt-get -y full-upgrade && sudo apt-get -y autoremove
+  if command -v snap >/dev/null; then echo "==> Snaps"; sudo snap refresh; fi
+  if command -v flatpak >/dev/null; then echo "==> Flatpak apps"; flatpak update -y; fi
+  refresh
+  if [ -e /var/run/reboot-required ]; then echo; echo "Restart the computer to finish (a new kernel or driver)."; fi
+}
+
+case "${1:---check}" in
+  --refresh) refresh ;;
+  --check) [ -f "$LIST" ] || refresh; cat "$LIST" ;;
+  --install) install ;;
+  *) sed -n '2,5p' "$0"; exit 2 ;;
+esac

@@ -75,7 +75,9 @@ Mod is the Super (Windows) key. Everything else is niri's default; Mod+Shift+/ s
 
 | Keys | What it does |
 | --- | --- |
-| Mod+D | Open an app |
+| Mod+D | Open an app (the quick menu) |
+| Mod+Space | All apps: 始 START, the app drawer with search and categories |
+| Mod+S | Settings |
 | Mod+T | Open a terminal |
 | Mod+Left, Mod+Right | Go to the next window |
 | Mod+R | Change the window's width |
@@ -86,6 +88,22 @@ Mod is the Super (Windows) key. Everything else is niri's default; Mod+Shift+/ s
 | Super+Alt+L | Lock |
 
 The screen locks after 10 minutes. Change that in `~/.config/niri/config.kdl`.
+
+## Settings and the app drawer
+
+Mod+S opens Settings, Mod+Space the app drawer. Both came over from shdntw//sakura and
+work the same on Arm (such as an NVIDIA DGX Spark) and on Intel / AMD.
+
+Settings has these pages: display (scale, resolution, rotation, main screen), input (keyboard
+layout, touchpad), keys (change, turn off or add hotkeys), sound, network, Bluetooth, power,
+update and system.
+
+Settings writes only `~/.config/niri/shadow-vapor-settings.kdl`, which your `config.kdl`
+includes at the end. niri checks every change before using it, so a wrong value leaves
+everything as it was. Delete that file to undo all of Settings' changes.
+
+The update page lists Ubuntu's updates (apt, snap, Flatpak) and installs them in a terminal.
+**Update Shadow Vapor** runs `shadow-vapor update`, which rebuilds niri and Quickshell on Arm.
 
 ## Touch
 
@@ -120,6 +138,7 @@ To open terminals without the wordmark, put `SHADOW_VAPOR_QUIET=1` near the top 
 | --- | --- |
 | `niri/` | niri settings |
 | `quickshell/` | bar, bottom buttons, app menu, wallpaper, lock and login screens |
+| `apps/` | the app drawer, Settings and the updater (Python and GTK 4) |
 | `greetd/` | starts the login screen |
 | `grub/`, `plymouth/` | boot menu and startup screen |
 | `foot/`, `terminal/` | terminal colors and the bash prompt |

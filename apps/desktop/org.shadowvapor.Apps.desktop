@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=All apps (Shadow Vapor)
+Comment=Search and open every app (Mod+Space)
+Exec=shadow-apps --window
+Icon=view-app-grid-symbolic
+Categories=Utility;
+NoDisplay=true

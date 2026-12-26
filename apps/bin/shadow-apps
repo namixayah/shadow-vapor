@@ -1,0 +1,564 @@
+#!/usr/bin/env python3
+"""shadow-apps — 始 START, Shadow Vapor's app drawer (Mod+Space). Ported from shdntw//sakura.
+
+    shadow-apps              open the drawer (run it again to close it)
+    shadow-apps --window     open as a normal window even when gtk4-layer-shell is installed
+    shadow-apps --background load it hidden (done at login): closing only hides it, so ✦ opens at once
+
+The one app launcher (Mod+Space, Mod+D, Mod+P, ✦): every app once, the Shadow tools first, and a
+端 TERMINAL tab with terminal programs (btop, yazi, nvim…) even when they have no menu entry.
+Type to search (name, keywords, description, command) · ↵ launch the first / selected app ·
+←↑↓→ move · Tab next category · right-click or Ctrl+P pin / unpin · Esc close.
+Full-screen overlay through gtk4-layer-shell when it is installed, a floating niri window otherwise.
+Pinned apps are kept in ~/.config/shadow-niri/settings.json (drawer.pinned).
+"""
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+from shdntw import gtkboot, paths, proc, settings  # noqa: E402
+
+# If the overlay ever crashed before it showed up, use a plain window from then on (shadow-doctor resets it).
+LAYER_BROKEN = os.path.join(paths.state_dir(), "apps-layer-broken")
+LAYER_STARTING = os.path.join(paths.state_dir(), "apps-layer-starting")
+if os.path.exists(LAYER_STARTING) and "LD_PRELOAD" not in os.environ:
+    os.replace(LAYER_STARTING, LAYER_BROKEN)
+BACKGROUND = "--background" in sys.argv       # load hidden (at login), so the first ✦ opens at once
+WANT_LAYER = bool("--window" not in sys.argv and os.environ.get("WAYLAND_DISPLAY")
+                  and not os.environ.get("SHADOW_APPS_WINDOW") and not os.path.exists(LAYER_BROKEN))
+
+
+def _mark_starting():
+    os.makedirs(paths.state_dir(), exist_ok=True)
+    open(LAYER_STARTING, "w").close()
+
+
+gtkboot.preload_layer_shell(want=WANT_LAYER, before_exec=_mark_starting)
+
+if any(a in ("-h", "--help") for a in sys.argv[1:]):
+    print(__doc__.strip())
+    sys.exit(0)
+
+GUARD = gtkboot.CrashGuard("始 START", "shadow-apps")
+GUARD.require_gtk()
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+LayerShell = gtkboot.layer_shell() if WANT_LAYER else None
+
+TERMINAL = ["foot"]
+
+
+def TERMINAL_CLASS(name):     # noqa: N802 — a terminal window with its own app id
+    return ["foot", "--app-id", "shadow-vapor." + name]
+
+# freedesktop main categories → drawer tabs
+CATS = [
+    ("all", "全 ALL", None),
+    ("pinned", "★ PINNED", None),
+    ("shadow", "影 SHADOW", None),
+    ("dev", "符号 DEV", {"Development", "IDE", "TextEditor"}),
+    ("web", "網 INTERNET", {"Network", "WebBrowser", "Email", "Chat", "InstantMessaging"}),
+    ("media", "映 MEDIA", {"AudioVideo", "Audio", "Video", "Graphics", "Photography", "Player"}),
+    ("office", "書 OFFICE", {"Office", "Education", "Science", "Documentation"}),
+    ("games", "遊 GAMES", {"Game"}),
+    ("tui", "端 TERMINAL", None),
+    ("system", "系 SYSTEM", {"System", "Settings", "Utility", "Monitor", "FileManager", "TerminalEmulator",
+                            "Accessibility", "Security", "HardwareSettings", "PackageManager"}),
+]
+
+# the Shadow tools, one tile each (their own .desktop files are skipped below, so nothing shows twice).
+# Network and updates live in Settings; widgets in quick settings (Mod+A).
+SHADOW_TOOLS = [
+    ("設定 SETTINGS", "shadow-settings preferences-system", ["shadow-settings"],
+     "display screen scale sound network wifi bluetooth power update upgrade keys settings"),
+    ("ファイル FILES", "system-file-manager folder", ["xdg-open", os.path.expanduser("~")], "files folders file manager"),
+    ("更新 UPDATE", "system-software-update", ["shadow-settings", "--page", "update"],
+     "update upgrade apt snap flatpak shadow vapor"),
+    ("処理 TASKS", "utilities-system-monitor org.gnome.SystemMonitor",
+     ["foot", "--app-id", "shadow-tasks", "btop" if shutil.which("btop") else "top"], "btop top processes task manager"),
+    ("端末 TERMINAL", "foot utilities-terminal", ["foot"], "foot shell terminal"),
+    ("施錠 LOCK", "system-lock-screen", ["qs", "-c", "shadow-vapor", "ipc", "call", "lock", "lock"], "lock screen"),
+]
+# terminal programs that have no menu entry of their own: listed under 端 TERMINAL when installed
+KNOWN_TUI = [("btop", "system monitor"), ("htop", "processes"), ("nvim", "editor"), ("hx", "editor"),
+             ("vim", "editor"), ("micro", "editor"), ("yazi", "files"), ("ranger", "files"), ("lf", "files"),
+             ("nnn", "files"), ("w3m", "web"), ("lynx", "web"), ("cmus", "music"), ("ncmpcpp", "music"),
+             ("aerc", "mail"), ("neomutt", "mail"), ("lazygit", "git"), ("tig", "git"), ("ncdu", "disk usage"),
+             ("nmtui", "network"), ("pulsemixer", "audio"), ("wiremix", "audio"), ("bluetuith", "bluetooth"),
+             ("calcurse", "calendar"), ("newsboat", "news"), ("qalc", "calculator")]
+
+CSS = """
+window.drawer { background: transparent; }
+window.drawer.as-window { background: #141414; }
+.backdrop { background: alpha(#0C0C0C, 0.80); }
+.panel { background: alpha(#1A1A1A, 0.97); border: 1px solid #3D3D3D; }
+.drawer * { font-family: "JetBrains Mono", "Noto Sans CJK JP", monospace; letter-spacing: 1px; }
+.title { font-family: "shdntw sakura", "JetBrains Mono", "Noto Sans CJK JP", monospace; color: #ECECE8; font-weight: 800; font-size: 15px; letter-spacing: 4px; }
+.sub { color: #8E8E8A; font-size: 10px; letter-spacing: 3px; }
+entry.search { background: #141414; color: #ECECE8; border: 1px solid #ECECE8; border-radius: 0; box-shadow: none;
+               min-height: 40px; font-size: 15px; padding: 0 12px; caret-color: @accent; }
+entry.search:focus-within { border-color: @accent; outline: none; }
+button.cat { background: transparent; border: 1px solid #2C2C2C; border-radius: 0; color: #8E8E8A; padding: 4px 12px;
+             box-shadow: none; min-height: 0; font-size: 11px; }
+button.cat:hover { color: #ECECE8; border-color: #8E8E8A; }
+button.cat.on { background: @accent; color: #141414; border-color: @accent; }
+/* prism: category tabs carry the panel colours along their left edge */
+flowbox { background: transparent; }
+flowboxchild { padding: 10px 4px 8px 4px; border: 1px solid transparent; border-radius: 0; background: transparent; }
+flowboxchild:hover { border-color: #3D3D3D; background: alpha(#ECECE8, 0.04); }
+flowboxchild:selected, flowboxchild:focus { border-color: @accent; background: alpha(@accent, 0.08); outline: none; }
+.app-name { color: #ECECE8; font-size: 11px; }
+.pin { color: #FFB31A; font-size: 10px; }
+.foot { color: #3D3D3D; font-size: 10px; letter-spacing: 2px; }
+.empty { color: #8E8E8A; font-size: 12px; }
+popover > contents { background: #1A1A1A; border: 1px solid #3D3D3D; border-radius: 0; color: #ECECE8; }
+scrollbar slider { background: #3D3D3D; border-radius: 0; min-width: 4px; }
+"""
+
+
+def load_pins():
+    pins = settings.get("drawer.pinned", [])
+    return [p for p in pins if isinstance(p, str)] if isinstance(pins, list) else []
+
+
+def save_pins(pins):
+    def change(data):
+        drawer = data.get("drawer") if isinstance(data.get("drawer"), dict) else {}
+        drawer["pinned"] = list(pins)
+        data["drawer"] = drawer
+    try:
+        settings.update(change)
+    except settings.SettingsError as e:
+        print(f"shadow-apps: {e}", file=sys.stderr)
+
+
+class Entry:
+    """One launchable thing: a .desktop app or a built-in Shadow tool."""
+
+    def __init__(self, key, name, icon, haystack, cats, launch, desc=""):
+        self.key, self.name, self.icon, self.cats, self.launch, self.desc = key, name, icon, cats, launch, desc
+        self.haystack = haystack.lower()
+
+
+def collect():
+    items, seen_ids, exes = [], set(), set()
+    for name, icon, cmd, kw in SHADOW_TOOLS:
+        items.append(Entry("shadow:" + name, name, Gio.ThemedIcon.new_from_names(icon.split()), f"{name} {kw} shadow",
+                           {"shadow"}, lambda c=cmd: spawn(c), "Shadow Vapor"))
+    for app in Gio.AppInfo.get_all():
+        if not isinstance(app, Gio.DesktopAppInfo) or not app.should_show():
+            continue
+        aid = app.get_id() or app.get_name()
+        # the Shadow tools' own entries (org.shadowvapor.*, shadow.*) are the tiles above already
+        if aid in seen_ids or (aid or "").startswith(("shadow.", "shadow-", "org.shadowvapor.")):
+            continue
+        seen_ids.add(aid)
+        exes.add(os.path.basename(app.get_executable() or ""))
+        raw = set(filter(None, (app.get_categories() or "").split(";")))
+        cats = {key for key, _t, fd in CATS if fd and raw & fd} | ({"tui"} if app.get_boolean("Terminal") else set())
+        kw = " ".join(app.get_keywords() or [])
+        hay = " ".join(filter(None, [app.get_display_name() or app.get_name(), app.get_generic_name() or "",
+                                     kw, app.get_description() or "", app.get_executable() or "", aid]))
+        items.append(Entry(aid, app.get_display_name() or app.get_name(), app.get_icon(), hay, cats,
+                           lambda a=app: launch_app(a), app.get_description() or app.get_generic_name() or ""))
+    for b, about in KNOWN_TUI:                   # terminal programs without a menu entry of their own
+        if shutil.which(b) and b not in exes:
+            items.append(Entry("tui:" + b, b, Gio.ThemedIcon.new_from_names([b, "utilities-terminal"]),
+                               f"{b} {about} terminal tui", {"tui"}, lambda b=b: spawn(TERMINAL_CLASS(b) + [b]),
+                               f"端 {about} · in the terminal"))
+    items.sort(key=lambda e: (not e.key.startswith("shadow:"), e.name.lower()))
+    return items
+
+
+def spawn(cmd):
+    try:
+        subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env=proc.child_env())
+    except OSError:
+        pass
+
+
+def launch_app(app):
+    # Terminal=true apps: run in foot ourselves (GLib's terminal guess is not always foot)
+    if app.get_boolean("Terminal"):
+        cmd = app.get_commandline() or app.get_executable()
+        argv = [a for a in shlex.split(cmd) if not (len(a) == 2 and a.startswith("%"))]
+        spawn(TERMINAL + argv)
+        return
+    ctx = Gdk.Display.get_default().get_app_launch_context()
+    ctx.unsetenv("LD_PRELOAD")
+    if os.environ.get("LD_PRELOAD"):
+        ctx.setenv("LD_PRELOAD", os.environ["LD_PRELOAD"])
+    try:
+        app.launch([], ctx)
+    except GLib.Error:
+        argv = [a for a in shlex.split(app.get_commandline() or "") if not (len(a) == 2 and a.startswith("%"))]
+        if argv:
+            spawn(argv)
+
+
+class Drawer(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="始 START — Shadow Vapor")
+        self.add_css_class("drawer")
+        self.items = collect()
+        self.pins = load_pins()
+        self.cat = "pinned" if self.pins else "all"
+        self.layer = LayerShell is not None
+
+        if self.layer:
+            try:
+                LayerShell.init_for_window(self)
+            except Exception:  # noqa: BLE001 — fall back to a window
+                self.layer = False
+        if self.layer:
+            LayerShell.set_namespace(self, "shadow-apps")
+            LayerShell.set_layer(self, LayerShell.Layer.OVERLAY)
+            for edge in (LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM, LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT):
+                LayerShell.set_anchor(self, edge, True)
+            LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.EXCLUSIVE)
+            LayerShell.set_exclusive_zone(self, -1)
+        else:
+            self.add_css_class("as-window")
+            self.set_default_size(1120, 760)
+
+        # ---- panel
+        self.search = Gtk.Entry(placeholder_text="始 ❯  search apps, keywords, commands…")
+        self.search.add_css_class("search")
+        self.search.set_hexpand(True)
+        self.search.connect("changed", lambda *_: self.refilter())
+        self.search.connect("activate", lambda *_: self.launch_selected())
+
+        self.count = Gtk.Label(xalign=1)
+        self.count.add_css_class("sub")
+        head = Gtk.Box(spacing=12)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        t = Gtk.Label(label="始 START", xalign=0)
+        t.add_css_class("title")
+        s = Gtk.Label(label="SHADOW VAPOR — APPLICATIONS", xalign=0)
+        s.add_css_class("sub")
+        titles.append(t)
+        titles.append(s)
+        titles.set_hexpand(True)
+        head.append(titles)
+        head.append(self.count)
+
+        self.cat_buttons = {}
+        cats = Gtk.Box(spacing=6)
+        for key, text, _fd in CATS:
+            b = Gtk.Button(label=text)
+            b.add_css_class("cat")
+            b.set_focus_on_click(False)
+            b.set_can_focus(False)
+            b.connect("clicked", lambda _b, k=key: self.set_cat(k))
+            self.cat_buttons[key] = b
+            cats.append(b)
+        cats_sc = Gtk.ScrolledWindow(vscrollbar_policy=Gtk.PolicyType.NEVER,
+                                     hscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+        cats_sc.set_child(cats)
+
+        self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True,
+                                min_children_per_line=4, max_children_per_line=8,
+                                column_spacing=6, row_spacing=6, activate_on_single_click=True)
+        self.flow.set_valign(Gtk.Align.START)
+        self.flow.connect("child-activated", lambda _f, ch: self.run(ch.entry))
+        self.flow.set_filter_func(self.filter_fn)
+        self.flow.set_sort_func(self.sort_fn)
+        for e in self.items:
+            self.flow.append(self.tile(e))
+        self.empty = Gtk.Label(label="nothing matches — ↵ runs it as a command")
+        self.empty.add_css_class("empty")
+        self.empty.set_visible(False)
+
+        grid_sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        grid_box.append(self.flow)
+        grid_box.append(self.empty)
+        grid_sc.set_child(grid_box)
+
+        foot = Gtk.Label(label="↵ LAUNCH · ←↑↓→ MOVE · TAB CATEGORY · RIGHT-CLICK / CTRL+P PIN · ESC CLOSE", xalign=0)
+        foot.add_css_class("foot")
+
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        panel.add_css_class("panel")
+        pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        pad.set_margin_top(22)
+        pad.set_margin_bottom(16)
+        pad.set_margin_start(26)
+        pad.set_margin_end(26)
+        pad.set_vexpand(True)
+        for w in (head, self.search, cats_sc, grid_sc, foot):
+            pad.append(w)
+        panel.append(pad)
+
+        if self.layer:
+            panel.set_size_request(1040, 700)
+            panel.set_halign(Gtk.Align.CENTER)
+            panel.set_valign(Gtk.Align.CENTER)
+            back = Gtk.Box()
+            back.add_css_class("backdrop")
+            overlay = Gtk.Overlay()
+            overlay.set_child(back)
+            overlay.add_overlay(panel)
+            click = Gtk.GestureClick()
+            click.connect("pressed", self.on_backdrop_click, panel)
+            back.add_controller(click)
+            self.set_child(overlay)
+        else:
+            self.set_child(panel)
+
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_key)
+        self.add_controller(keys)
+        self.set_cat(self.cat)
+        self.search.grab_focus()
+
+    # ---- staying loaded: closing only hides the drawer, so the next ✦ / Mod+Space shows it at once
+    def dismiss(self):
+        self.set_visible(False)
+        self.search.set_text("")
+        self.stale = True                       # re-read the app list (installs, pins) on the next opening
+
+    def reopen(self):
+        if getattr(self, "stale", False):
+            while (ch := self.flow.get_first_child()):
+                self.flow.remove(ch)
+            self.items = collect()
+            self.pins = load_pins()
+            for e in self.items:
+                self.flow.append(self.tile(e))
+            self.cat = "pinned" if self.pins else "all"
+            self.stale = False
+        self.set_cat(self.cat)
+        self.present()
+        self.search.grab_focus()
+
+    # ---- tiles
+    def tile(self, e):
+        icon = Gtk.Image()
+        if isinstance(e.icon, Gio.ThemedIcon):
+            # pick the first name that exists ourselves: GTK would let the icon theme's fallback name
+            # beat our own hicolor icon (Papirus "preferences-system" over "shadow-settings"), which
+            # is what made the Shadow tools' icons look mixed
+            theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+            name = next((n for n in e.icon.get_names() if theme.has_icon(n)), "application-x-executable")
+            icon.set_from_icon_name(name)
+        elif e.icon:
+            icon.set_from_gicon(e.icon)
+        else:
+            icon.set_from_icon_name("application-x-executable")
+        icon.set_pixel_size(48)
+        name = Gtk.Label(label=e.name, justify=Gtk.Justification.CENTER, max_width_chars=14,
+                         ellipsize=Pango.EllipsizeMode.END, lines=2, wrap=True)
+        name.add_css_class("app-name")
+        pin = Gtk.Label(label="")
+        pin.add_css_class("pin")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.append(icon)
+        box.append(name)
+        box.append(pin)
+        ch = Gtk.FlowBoxChild()
+        ch.set_child(box)
+        ch.entry = e
+        ch.pin_label = pin
+        ch.set_tooltip_text(e.desc or e.name)
+        right = Gtk.GestureClick(button=3)
+        right.connect("pressed", lambda *_a, c=ch: self.toggle_pin(c))
+        ch.add_controller(right)
+        self.mark_pin(ch)
+        return ch
+
+    def has_icon(self, gicon):
+        if isinstance(gicon, Gio.ThemedIcon):
+            theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+            return any(theme.has_icon(n) for n in gicon.get_names())
+        return True                             # file icons
+
+    def mark_pin(self, ch):
+        ch.pin_label.set_label("★ PINNED" if ch.entry.key in self.pins else "")
+
+    def toggle_pin(self, ch):
+        k = ch.entry.key
+        if k in self.pins:
+            self.pins.remove(k)
+        else:
+            self.pins.append(k)
+        save_pins(self.pins)
+        self.mark_pin(ch)
+        self.refilter()
+
+    # ---- filtering
+    def filter_fn(self, ch):
+        e, q = ch.entry, self.search.get_text().strip().lower()
+        if q:                                   # search ignores the category tab
+            return all(w in e.haystack for w in q.split())
+        if self.cat == "all":
+            return True
+        if self.cat == "pinned":
+            return e.key in self.pins
+        return self.cat in e.cats
+
+    def rank(self, ch):
+        e, q = ch.entry, self.search.get_text().strip().lower()
+        if q:
+            n = e.name.lower()
+            return (0 if n.startswith(q) else 1 if q in n else 2, n)
+        if self.cat == "pinned" and e.key in self.pins:
+            return (self.pins.index(e.key), "")
+        return (0 if e.key.startswith("shadow:") and self.cat == "all" else 1, e.name.lower())
+
+    def sort_fn(self, a, b):
+        ra, rb = self.rank(a), self.rank(b)
+        return -1 if ra < rb else (1 if ra > rb else 0)
+
+    def visible_children(self):
+        out, ch = [], self.flow.get_first_child()
+        while ch:
+            if ch.get_child_visible():
+                out.append(ch)
+            ch = ch.get_next_sibling()
+        out.sort(key=self.rank)                 # the order the grid shows them in
+        return out
+
+    def refilter(self):
+        self.flow.invalidate_filter()
+        self.flow.invalidate_sort()
+        vis = self.visible_children()
+        self.empty.set_visible(not vis)
+        self.count.set_label(f"{len(vis)} / {len(self.items)}")
+        if vis:
+            self.flow.select_child(vis[0])
+        q = bool(self.search.get_text().strip())
+        for k, b in self.cat_buttons.items():
+            (b.add_css_class if (k == self.cat and not q) else b.remove_css_class)("on")
+
+    def set_cat(self, key):
+        if key == "pinned" and not self.pins:
+            key = "all"
+        self.cat = key
+        self.refilter()
+
+    # ---- actions
+    def selected(self):
+        sel = self.flow.get_selected_children()
+        if sel and sel[0].get_child_visible():
+            return sel[0]
+        vis = self.visible_children()
+        return vis[0] if vis else None
+
+    def launch_selected(self):
+        ch = self.selected()
+        if ch:
+            self.run(ch.entry)
+            return
+        q = self.search.get_text().strip()
+        if q:                                   # no match: run it as a command
+            spawn(["sh", "-c", q])
+            self.dismiss()
+
+    def run(self, e):
+        e.launch()
+        self.dismiss()
+
+    def on_backdrop_click(self, gesture, _n, x, y, panel):
+        ok, rect = panel.compute_bounds(self)
+        if not ok or not (rect.get_x() <= x <= rect.get_x() + rect.get_width()
+                          and rect.get_y() <= y <= rect.get_y() + rect.get_height()):
+            self.dismiss()
+
+    def on_key(self, _c, keyval, _code, state):
+        ctrl = state & Gdk.ModifierType.CONTROL_MASK
+        if keyval == Gdk.KEY_Escape:
+            if self.search.get_text():
+                self.search.set_text("")
+            else:
+                self.dismiss()
+            return True
+        if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+            keys = [k for k, _t, _f in CATS if k != "pinned" or self.pins]
+            i = keys.index(self.cat) if self.cat in keys else 0
+            step = -1 if (keyval == Gdk.KEY_ISO_Left_Tab or state & Gdk.ModifierType.SHIFT_MASK) else 1
+            self.search.set_text("")
+            self.set_cat(keys[(i + step) % len(keys)])
+            return True
+        if ctrl and keyval in (Gdk.KEY_p, Gdk.KEY_P):
+            ch = self.selected()
+            if ch:
+                self.toggle_pin(ch)
+            return True
+        if keyval in (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Up, Gdk.KEY_Down):
+            if self.search.has_focus() and keyval in (Gdk.KEY_Left, Gdk.KEY_Right) and self.search.get_text():
+                return False                    # move the caret while typing
+            self.move(keyval)
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self.launch_selected()
+            return True
+        # any printable key goes to the search box, wherever focus is
+        if not self.search.has_focus() and not ctrl:
+            ch = Gdk.keyval_to_unicode(keyval)
+            if ch and chr(ch).isprintable():
+                self.search.grab_focus()
+                self.search.set_text(self.search.get_text() + chr(ch))
+                self.search.set_position(-1)
+                return True
+        return False
+
+    def move(self, keyval):
+        vis = self.visible_children()
+        if not vis:
+            return
+        cur = self.selected()
+        i = vis.index(cur) if cur in vis else 0
+        # columns in the current row: count children sharing the first child's y
+        cols = 1
+        ok0, r0 = vis[0].compute_bounds(self.flow)
+        for c in vis[1:]:
+            ok, r = c.compute_bounds(self.flow)
+            if ok and ok0 and abs(r.get_y() - r0.get_y()) < 2:
+                cols += 1
+            else:
+                break
+        step = {Gdk.KEY_Left: -1, Gdk.KEY_Right: 1, Gdk.KEY_Up: -cols, Gdk.KEY_Down: cols}[keyval]
+        j = max(0, min(len(vis) - 1, i + step))
+        self.flow.select_child(vis[j])
+        vis[j].grab_focus()
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.shadowvapor.Apps", flags=Gio.ApplicationFlags.DEFAULT_FLAGS
+                         if hasattr(Gio.ApplicationFlags, "DEFAULT_FLAGS") else Gio.ApplicationFlags.FLAGS_NONE)
+        self.win = None
+
+    def do_activate(self):
+        if self.win:                            # already loaded: a second Mod+Space closes, else show at once
+            if self.win.get_visible():
+                self.win.dismiss()
+            else:
+                gtkboot.shadow_icons()
+                self.win.reopen()
+            return
+        gtkboot.shadow_icons()
+        gtkboot.apply_css(CSS)
+        try:
+            self.win = Drawer(self)
+            # it showed up: the overlay works on this machine
+            self.win.connect("map", lambda *_: os.path.exists(LAYER_STARTING) and os.unlink(LAYER_STARTING))
+            self.hold()                         # stay loaded while hidden
+            if BACKGROUND:                      # loaded at login, shown on the first ✦
+                if os.path.exists(LAYER_STARTING):
+                    os.unlink(LAYER_STARTING)   # the overlay set up without crashing
+                return
+            self.win.present()
+        except Exception:  # noqa: BLE001
+            GUARD.fail("始 START crashed while opening")
+
+
+if __name__ == "__main__":
+    GLib.set_prgname("org.shadowvapor.Apps")
+    sys.exit(App().run([sys.argv[0]]))
