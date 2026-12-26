@@ -28,11 +28,6 @@ main() {
   cp -r "$work" "$home"
   chmod 755 "$home" "$home/install.sh"
 
-  # Arm computers (e.g. NVIDIA DGX Spark): the niri package source has nothing for them, so niri and
-  # Quickshell are built from source. install.sh decides this by itself too; this only says so up front.
-  case $(uname -m) in
-    aarch64 | arm64) echo "Arm computer: niri and Quickshell will be built from their source code (15-30 minutes)." ;;
-  esac
   # No step named: everything, or an update once the desktop is installed or was started. An update also
   # finishes a desktop install that stopped halfway.
   if [ $# -eq 0 ]; then
