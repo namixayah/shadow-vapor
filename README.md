@@ -18,20 +18,20 @@ You need Ubuntu 26.04 or newer, on an Intel, AMD or Arm computer.
 curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash
 ```
 
-This downloads the files to `~/.local/share/shadow-vapor` and sets up the desktop. It
-asks for your password to install packages. You can read
-[the script](get.sh) first.
+This downloads the files to `~/.local/share/shadow-vapor` and sets up the desktop, the
+login screen, the boot menu and the startup screen. It asks for your password to install
+packages. You can read [the script](get.sh) first.
 
-Restart. On the login screen click your name, then the gear button in the corner, pick
-**Niri** and log in. If Niri is not there, run `~/.local/bin/shadow-vapor check`.
+Restart, type your password on the new login screen, and Niri starts. The **Desktop**
+button there picks another desktop, such as Ubuntu's own.
 
-If you like it, add the rest, one at a time:
+If the new login screen does not appear within a minute, your old one comes back by
+itself. `~/.local/bin/shadow-vapor check` then shows what went wrong.
+
+**Only want the desktop?** This keeps your own login and boot screens:
 
 ```bash
-shadow-vapor login
-```
-```bash
-shadow-vapor boot
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- desktop
 ```
 
 **Only want the terminal?** This works on any desktop and on older Ubuntu versions:
@@ -46,7 +46,8 @@ curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh 
 shadow-vapor update
 ```
 
-It updates every step you installed. If you changed `niri/config.kdl` or `foot/foot.ini`,
+If you have the desktop, this adds the login and boot screens too, unless you chose only
+the desktop. If you changed `niri/config.kdl` or `foot/foot.ini`,
 your version stays and the new one is saved next to it, ending in `.new`.
 
 To undo all of it:
@@ -57,13 +58,12 @@ shadow-vapor remove
 
 **Where niri comes from.** Ubuntu 26.04 does not include niri or Quickshell. The
 installer adds `ppa:avengemedia/danklinux`, a community package source that is not
-run by Ubuntu. On an Arm computer (such as an NVIDIA DGX Spark) the installer always builds both
-from their source code, which takes 15 to 30 minutes; it does the same on any
-computer where that package source has no packages. If you would rather not use it at all, or it stops
-working, build both from their source code:
+run by Ubuntu, with packages for Intel, AMD and Arm computers. If it has none for your
+computer, the installer builds both from their source code, which takes 15 to 30 minutes.
+To always build them yourself:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- --from-source desktop
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- --from-source all
 ```
 
 **If the login screen ever fails,** press Ctrl+Alt+F3, log in there, and run
@@ -80,6 +80,11 @@ Mod is the Super (Windows) key. Everything else is niri's default; Mod+Shift+/ s
 | Mod+S | Settings |
 | Mod+T | Open a terminal |
 | Mod+Left, Mod+Right | Go to the next window |
+| Mod+Shift+Left, Right | Move the window left or right, then on to the next screen |
+| Mod+Shift+Up, Down | Move the window up or down, then on to the next workspace |
+| Mod+Alt+Left, Right | Stack the window with its neighbor, or take it out again |
+| Mod+Alt+Up, Down | Make a stacked window taller or shorter |
+| Mod+Ctrl+Alt+arrows | Go to another screen |
 | Mod+R | Change the window's width |
 | Mod+F | Fill the screen's width |
 | Mod+O | See all workspaces |
@@ -103,7 +108,12 @@ includes at the end. niri checks every change before using it, so a wrong value 
 everything as it was. Delete that file to undo all of Settings' changes.
 
 The update page lists Ubuntu's updates (apt, snap, Flatpak) and installs them in a terminal.
-**Update Shadow Vapor** runs `shadow-vapor update`, which rebuilds niri and Quickshell on Arm.
+**Update Shadow Vapor** runs `shadow-vapor update` (it rebuilds niri and Quickshell if they were built from source).
+
+## Battery
+
+The top bar shows how full the battery is and how long it will last, or how long until it is
+full while charging. It turns red at 15% or less. Computers without a battery do not show it.
 
 ## Touch
 
@@ -111,10 +121,11 @@ The update page lists Ubuntu's updates (apt, snap, Flatpak) and installs them in
 
 Made for a touchscreen laptop such as the ASUS ProArt P14.
 
-- **Keyboard** at the bottom of the screen opens an on-screen keyboard. The lock and login
-  screens have their own.
-- **Touch** next to it turns the touchscreen off and on. When it is off, use the touchpad or
-  `Mod+Shift+T` to turn it back on.
+- **Touch**, in the bottom right corner, turns the touchscreen off and on. When it is off,
+  use the touchpad or `Mod+Shift+T` to turn it back on.
+- **Keyboard** opens an on-screen keyboard. The button is only there while touch is on. The
+  lock and login screens have their own keyboard.
+- **Apps** opens the app menu.
 - In the overview, drag with one finger to scroll, and hold a window to move it.
 
 ## Terminal

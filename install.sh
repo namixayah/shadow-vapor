@@ -53,14 +53,16 @@ begin() { # begin COUNT TITLE
   # Ask for the password here, where the question can be seen.
   sudo -n true 2>/dev/null || sudo -v
 }
-apt_install() { sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"; }
+apt_install() { sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold "$@"; }
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'H'
 Usage: ./install.sh [--from-source] STEP...
 
-Steps, best done one at a time:
+  all       desktop, login and boot together. This is what most people want.
+
+Or one at a time:
   desktop   niri, the bar, app menu, lock screen, wallpaper, and the terminal step
   terminal  only the terminal: foot, its colors and font, and the bash prompt.
             Works on any desktop.
@@ -120,22 +122,47 @@ installed=$(dirname "$kept")/steps
 remember() { mkdir -p "$(dirname "$installed")"; grep -qxF "$1" "$installed" 2>/dev/null || echo "$1" >> "$installed"; }
 update() {
   local step list
-  list=$(cat "$installed" 2>/dev/null) || die "Nothing is installed yet. Start with: ./install.sh desktop"
+  list=$(cat "$installed" 2>/dev/null) || die "Nothing is installed yet. Start with: ./install.sh all"
+  # The desktop comes with its login and boot screens, unless you asked for less.
+  if grep -qxE 'desktop|desktop-started' "$installed" && [ ! -f "$(dirname "$kept")/chosen" ]; then all; return; fi
   for step in $list; do
     [ "$step" = desktop-started ] && continue
     # The desktop step already includes the terminal.
     if [ "$step" = terminal ] && grep -qxF desktop "$installed"; then continue; fi
+    if [ "$step" = login ] && login_failed; then continue; fi
     "$step"
   done
   # A desktop install that stopped halfway (niri never arrived) leaves only "terminal" behind: an update
   # finishes it instead of assuming it is there.
   if grep -qxF desktop-started "$installed" 2>/dev/null && ! grep -qxF desktop "$installed"; then desktop; fi
 }
+login_failed() {
+  [ -e /etc/greetd/shadow-vapor/failed ] || return 1
+  echo "The login screen could not start last time, so it was skipped. To try again: shadow-vapor login"
+}
+all() {
+  rm -f "$(dirname "$kept")/chosen"
+  desktop
+  local new=1
+  if login_failed; then new=0; else login; fi
+  boot
+  if [ "$new" = 1 ]; then
+    ending "All set. Restart the computer to finish." \
+      "On the new login screen, type your password and Niri starts." \
+      "If that screen does not appear within a minute, your old one comes back by itself."
+  else
+    ending "All set. Restart the computer to finish." \
+      "Your old login screen stays. Click your name there, then the gear button in the corner, and choose Niri."
+  fi
+}
+# What to say when everything is done. Only the last one is shown.
+endings=()
+ending() { endings=("$@"); }
 
 listed=0
 refresh_list() { if [ "$listed" = 0 ]; then sudo apt-get update; fi; }
-# Whether apt can install a package on this computer. The niri package source (a community PPA) does not
-# build for every processor: on an Arm computer such as an NVIDIA DGX Spark it may have nothing.
+# Whether apt can install a package on this computer. The niri package source is run by the community, so
+# it may not have every processor and Ubuntu version.
 available() { apt-cache policy "$1" 2>/dev/null | grep -qE '^[[:space:]]*Candidate:[[:space:]]*[0-9]'; }
 packaged() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
 
@@ -225,7 +252,7 @@ terminal() {
   esac
   remember terminal
   tell_new "$config/foot/foot.ini"
-  say "The terminal is ready. Open a new foot window to see it."
+  ending "The terminal is ready. Open a new foot window to see it."
 }
 terminal_files() {
   keep "$config/foot/foot.ini"
@@ -247,12 +274,6 @@ desktop() {
     [ -n "${SHADOW_VAPOR_ANY_VERSION:-}" ] || die "The desktop needs Ubuntu 26.04 or newer. To try anyway, set SHADOW_VAPOR_ANY_VERSION=1. The terminal step works on older versions."
   fi
   if [ -f "$(dirname "$kept")/source" ]; then source=1; fi
-  # The niri package source (danklinux PPA) only builds for regular Intel / AMD PCs (amd64). Anything else,
-  # such as an Arm computer like the NVIDIA DGX Spark (arm64), builds niri and Quickshell here instead
-  if [ "$source" = 0 ] && [ "$(dpkg --print-architecture)" != amd64 ]; then
-    echo "This is an $(dpkg --print-architecture) computer: niri and Quickshell are built from their source code (15-30 minutes)."
-    source=1
-  fi
   # Wanted even if it stops halfway, so running the installer again finishes it
   remember desktop-started
   if [ "$source" = 1 ]; then
@@ -264,7 +285,7 @@ desktop() {
   listed=1
   task "Installing the basics" apt_install swayidle wvkbd fontconfig qt6-wayland qt6-svg-plugins \
     qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript \
-    playerctl brightnessctl wireplumber xdg-desktop-portal-gtk xdg-desktop-portal-gnome gnome-keyring
+    upower playerctl brightnessctl wireplumber xdg-desktop-portal-gtk xdg-desktop-portal-gnome gnome-keyring
   # the app drawer and Settings: Python with GTK 4 (the same packages on Arm and Intel / AMD)
   task "Installing what the app drawer and Settings need" apt_install python3 python3-gi gir1.2-gtk-4.0 \
     network-manager pciutils
@@ -303,9 +324,9 @@ desktop() {
   remember desktop
   if [ "$source" = 1 ]; then touch "$(dirname "$kept")/source"; fi
   tell_new "$config/niri/config.kdl"
-  say "All set. Restart the computer to finish."
-  echo "On the login screen, click your name first. Then click the gear button in the corner, choose Niri and log in."
-  echo "If Niri is not there, run: ~/.local/bin/shadow-vapor check"
+  ending "All set. Restart the computer to finish." \
+    "On the login screen, click your name first. Then click the gear button in the corner, choose Niri and log in." \
+    "If Niri is not there, run: ~/.local/bin/shadow-vapor check"
 }
 # The niri package brings its own entry. This covers every other way to get niri.
 session=/usr/share/wayland-sessions/niri.desktop
@@ -351,6 +372,10 @@ check() {
       wrong "The NVIDIA driver runs without modesetting, so niri can't start and the login screen hides it." "Run: echo 'options nvidia_drm modeset=1' | sudo tee /etc/modprobe.d/nvidia-modeset.conf && sudo update-initramfs -u, then restart."
     fi
     if [ ! -f "$nvidia_profile" ]; then wrong "niri's NVIDIA memory setting is missing (niri slowly uses more and more video memory)." "Run: ~/.local/bin/shadow-vapor desktop"; fi
+  fi
+  if [ -e /etc/greetd/shadow-vapor/failed ]; then
+    wrong "The new login screen could not start, so the old one came back. Its log:" "/etc/greetd/shadow-vapor/failed"
+    tail -n 20 /etc/greetd/shadow-vapor/failed | sed 's/^/           /'
   fi
   last=$(find /tmp -maxdepth 1 -name 'shadow-vapor.*.log' -user "$(id -un)" -size +0 -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
   if [ -n "$last" ]; then wrong "An install stopped with an error. Its last lines:" "$last"; tail -n 15 "$last" | sed 's/^/           /'; fi
@@ -411,14 +436,22 @@ login() {
   local link=/etc/systemd/system/display-manager.service
   # Installing greetd can change this link, so keep the original before that.
   keep sudo "$link"
-  task "Installing greetd" apt_install greetd
+  task "Installing greetd" install_greetd
   task "Copying the login screen" login_files
   task "Making it your login screen" login_switch
   remember login
-  say "Done. The new login screen starts the next time you restart."
-  echo "If it ever fails: press Ctrl+Alt+F3, log in there, and run: $here/install.sh remove"
+  ending "Done. The new login screen starts the next time you restart." \
+    "If it does not appear within a minute, your old login screen comes back by itself."
 }
 
+install_greetd() {
+  # The package starts itself right away, which would cover your screen. Wait for the restart.
+  if ! packaged greetd; then sudo systemctl mask --runtime greetd.service; fi
+  local code=0
+  apt_install greetd || code=$?
+  sudo systemctl unmask --runtime greetd.service
+  return "$code"
+}
 login_files() {
   fonts
   sudo mkdir -p /etc/greetd/shadow-vapor
@@ -427,9 +460,14 @@ login_files() {
   niri validate -c /etc/greetd/shadow-vapor/niri.kdl
   keep sudo /etc/greetd/config.toml
   sudo install -m644 "$here/greetd/config.toml" /etc/greetd/config.toml
+  sudo rm -f /etc/greetd/shadow-vapor/failed
+  sudo install -Dm755 "$here/greetd/login-guard" /usr/local/lib/shadow-vapor/login-guard
+  sudo install -m644 "$here/greetd/shadow-vapor-guard.service" "$here/greetd/shadow-vapor-old-login.service" /etc/systemd/system/
+  sudo install -Dm644 "$here/greetd/greetd.service.conf" /etc/systemd/system/greetd.service.d/shadow-vapor.conf
 }
 login_switch() {
   local unit
+  sudo systemctl daemon-reload
   unit=$(systemctl show -P FragmentPath greetd.service)
   [ -n "$unit" ] || die "greetd is not installed properly."
   sudo ln -sfn "$unit" /etc/systemd/system/display-manager.service
@@ -450,7 +488,7 @@ boot() {
   task "Rebuilding the startup files" rebuild_startup
   remember boot
   if [ "$grub" = 0 ]; then echo "This computer does not start with GRUB, so the boot menu was skipped."; fi
-  say "Done. You will see it the next time you restart."
+  ending "Done. You will see it the next time you restart."
 }
 startup_files() {
   local theme=/usr/share/plymouth/themes/shadow-vapor
@@ -479,6 +517,7 @@ remove() {
   restore "$config/quickshell/shadow-vapor"
   if grep -qxF "$nvidia_profile" "$kept" 2>/dev/null; then restore sudo "$nvidia_profile"; fi
   if [ -e /etc/greetd/shadow-vapor ]; then
+    sudo rm -rf /etc/systemd/system/greetd.service.d/shadow-vapor.conf /etc/systemd/system/shadow-vapor-guard.service /etc/systemd/system/shadow-vapor-old-login.service /usr/local/lib/shadow-vapor
     restore sudo /etc/systemd/system/display-manager.service
     restore sudo /etc/greetd/config.toml
     sudo rm -rf /etc/greetd/shadow-vapor
@@ -494,7 +533,7 @@ remove() {
     sudo update-grub
   fi
   sudo rm -rf /usr/local/share/fonts/shadow-vapor
-  rm -f "$kept" "$sums" "$installed" "$(dirname "$kept")/source"
+  rm -f "$kept" "$sums" "$installed" "$(dirname "$kept")/source" "$(dirname "$kept")/chosen"
   say "Done. Programs such as niri and foot are still installed."
 }
 
@@ -503,12 +542,15 @@ for arg in "$@"; do
   case $arg in
     --from-source) source=1 ;;
     -h|--help) usage; exit 0 ;;
-    desktop|terminal|login|boot|update|check|remove) steps+=("$arg") ;;
+    all|desktop|terminal|login|boot|update|check|remove) steps+=("$arg") ;;
     *) usage >&2; die "Unknown step: $arg" ;;
   esac
 done
 [ ${#steps[@]} -gt 0 ] || { usage; exit 1; }
 [ "$(id -u)" != 0 ] || die "Run this as yourself, not with sudo. It asks for your password when needed."
 command -v apt-get >/dev/null || die "This installer is for Ubuntu."
+# Picking single steps means that updates should not add the others.
+case " ${steps[*]} " in *" desktop "*) mkdir -p "$(dirname "$kept")"; touch "$(dirname "$kept")/chosen" ;; esac
 for step in "${steps[@]}"; do "$step"; done
+if [ ${#endings[@]} -gt 0 ]; then say "${endings[0]}"; printf '%s\n' "${endings[@]:1}"; fi
 rm -f "$log"

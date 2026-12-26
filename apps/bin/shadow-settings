@@ -1080,7 +1080,7 @@ class UpdatePage(Page):
                    setrow("NOW", hbox(button("CHECK", self.check), button("INSTALL", self.install, "accent-btn")),
                           "apt, snap and Flatpak"),
                    setrow("SHADOW VAPOR", button("UPDATE SHADOW VAPOR", self.self_update),
-                          "the newest version from GitHub; on an Arm computer niri and Quickshell are rebuilt"))
+                          "the newest version from GitHub (niri and Quickshell are rebuilt if they were built here)"))
         self.check(refresh=False)
         return vbox(section("UPDATES"), top, section("PACKAGES"), card(self.upd_list), spacing=4)
 

@@ -1,0 +1,6 @@
+[Unit]
+Description=Bring back the login screen from before Shadow Vapor
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/shadow-vapor/login-guard restore

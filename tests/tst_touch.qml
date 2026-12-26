@@ -7,7 +7,7 @@ Item {
     width: 1440; height: 900        // a 2880 x 1800 screen at 200%
 
     BarView { id: bar; width: 1376; workspaces: [{ idx: 1, active: true }, { idx: 2, active: false }]; title: "Files" }
-    KeysView { id: keys; y: 100; width: 1376 }
+    KeysView { id: keys; y: 100 }
     LauncherView { id: menu; y: 160; apps: Array.from({ length: 30 }, (_, i) => ({ name: "App " + String(i).padStart(2, "0") })) }
     LoginView { id: login; anchors.fill: parent; visible: false; time: "08:30"; date: "Saturday"; user: "sakura" }
 
@@ -52,13 +52,16 @@ Item {
 
         function test_1_workspace() { tap(bar, bar.children[0].width + 8 + 8 + 44 + 20, 3); compare(space.count, 1); compare(space.signalArguments[0][0], 2); }
         function test_2_buttons() {
-            for (let i = 0; i < keys.binds.length; i++) {
+            ["keyboard", "touch", "apps"].forEach((action, i) => {
                 const b = keys.children[i];
                 verify(b.width >= 44 && b.height >= 44);
                 tap(b);
-                compare(picked.signalArguments[i][0], keys.binds[i][2]);
+                compare(picked.signalArguments[i][0], action);
                 verify(!b.lit, "button stays lit after a tap");
-            }
+            });
+            keys.touch = false;
+            verify(!keys.children[0].visible, "keyboard button shows while touch is off");
+            verify(keys.children[1].visible && keys.children[2].visible);
         }
         function test_3_menu() {
             tap(menu, 100, 32); compare(wanted.count, 1);
