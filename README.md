@@ -22,8 +22,10 @@ This downloads the files to `~/.local/share/shadow-vapor` and sets up the deskto
 asks for your password to install packages. You can read
 [the script](get.sh) first.
 
-Log out, pick **Niri** on the login screen and log in. If you like it, add the rest,
-one at a time:
+Restart. On the login screen click your name, then the gear button in the corner, pick
+**Niri** and log in. If Niri is not there, run `~/.local/bin/shadow-vapor check`.
+
+If you like it, add the rest, one at a time:
 
 ```bash
 shadow-vapor login
