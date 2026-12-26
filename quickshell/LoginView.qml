@@ -12,6 +12,8 @@ Item {
     property bool form: true            // other screens only show the clock
     property string action: "Log in"
     property var buttons: []            // [{ text, act }]
+    property bool typing: false         // show the on-screen keyboard
+    readonly property bool roomy: root.height - pad.height - 36 - 400 > 120
     signal submitted(string password)
     signal userClicked
 
@@ -19,19 +21,19 @@ Item {
 
     Rectangle { anchors.fill: parent; color: "#0A0709" }
     Image { anchors.fill: parent; source: root.wallpaper; fillMode: Image.PreserveAspectCrop; sourceSize.width: 3840 }
-    Glyph { x: 32; y: 28; width: 197; height: 80; text: "S"; color: "#F4B9CB" }
+    Glyph { x: 32; y: 28; width: 197; height: 80; text: "S"; color: "#F4B9CB"; visible: !root.typing || root.roomy }
 
     Column {
         x: 32
-        y: Math.max(140, root.height * 0.19)
+        y: root.typing ? Math.max(20, pad.y - 16 - height) : Math.max(140, root.height * 0.19)
         width: 520
-        Label { x: -10; text: root.time; font.pixelSize: 168; font.letterSpacing: -10; height: 150 }
+        Label { x: -10; text: root.time; font.pixelSize: 168; font.letterSpacing: -10; height: 150; visible: !root.typing || root.roomy }
         Item { width: 1; height: 20 }
         Label { text: root.date; font.pixelSize: 20 }
-        Item { width: 1; height: 64 }
+        Item { width: 1; height: root.typing ? 32 : 64 }
         Label {
             text: "Password for " + root.user; font.pixelSize: 20; visible: root.form
-            MouseArea { anchors.fill: parent; onClicked: root.userClicked() }
+            MouseArea { anchors.fill: parent; anchors.margins: -12; onClicked: root.userClicked() }
         }
         Item { width: 1; height: 12 }
         Slab {
@@ -50,10 +52,11 @@ Item {
                 font.pixelSize: 20
                 Accessible.name: "Password"
                 onAccepted: root.submitted(text)
+                TapHandler { acceptedDevices: PointerDevice.TouchScreen; onTapped: root.typing = true }
             }
             Canvas {
                 id: go
-                readonly property bool lit: goArea.containsMouse
+                readonly property bool lit: goHover.hovered || goArea.pressed
                 x: 330; width: 190; height: 72
                 onLitChanged: requestPaint()
                 onPaint: {
@@ -65,7 +68,8 @@ Item {
                     c.closePath(); c.fill();
                 }
                 Label { x: 41; width: parent.width - 41; height: 72; horizontalAlignment: Text.AlignHCenter; text: root.busy ? "Wait" : root.action; font.pixelSize: 20; color: "#120C10" }
-                MouseArea { id: goArea; anchors.fill: parent; hoverEnabled: true; enabled: !root.busy; onClicked: root.submitted(input.text) }
+                HoverHandler { id: goHover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus }
+                MouseArea { id: goArea; anchors.fill: parent; enabled: !root.busy; onClicked: root.submitted(input.text) }
             }
         }
         Item { width: 1; height: 14 }
@@ -74,9 +78,9 @@ Item {
 
     Row {
         x: 32; y: root.height - 68; spacing: 8
-        visible: root.form
+        visible: root.form && !root.typing
         Repeater {
-            model: root.buttons
+            model: [{ text: "Keyboard", act: () => { root.typing = true; input.forceActiveFocus(); } }, ...root.buttons]
             SlabButton {
                 required property var modelData
                 required property int index
@@ -85,5 +89,15 @@ Item {
                 onClicked: modelData.act()
             }
         }
+    }
+
+    TouchKeys {
+        id: pad
+        x: 32; y: root.height - height - 20; width: root.width - 64
+        visible: root.form && root.typing
+        onTyped: text => { if (!root.busy) input.insert(input.cursorPosition, text); }
+        onErased: if (input.cursorPosition > 0) input.remove(input.cursorPosition - 1, input.cursorPosition)
+        onEntered: if (!root.busy) root.submitted(input.text)
+        onHidden: root.typing = false
     }
 }

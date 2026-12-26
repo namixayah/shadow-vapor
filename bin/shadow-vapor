@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Updates or changes Shadow Vapor after it is installed.
+set -euo pipefail
+home=${XDG_DATA_HOME:-$HOME/.local/share}/shadow-vapor
+url=https://raw.githubusercontent.com/namixayah/shadow-vapor/${SHADOW_VAPOR_REF:-main}/get.sh
+
+case ${1:-} in
+  update)
+    # Download all of it first, so a broken connection changes nothing.
+    script=$(curl -fsSL "$url") || { echo "Error: could not reach GitHub. Check your connection and try again." >&2; exit 1; }
+    exec bash -c "$script" get.sh
+    ;;
+  desktop | terminal | login | boot | remove)
+    [ -x "$home/install.sh" ] || { echo "Error: $home is missing. Run: shadow-vapor update" >&2; exit 1; }
+    exec "$home/install.sh" "$@"
+    ;;
+  *)
+    cat <<'H'
+Usage: shadow-vapor COMMAND
+
+  update    download the newest version and update everything you installed
+  desktop   install the desktop
+  terminal  install only the terminal style
+  login     install the login screen
+  boot      install the boot menu and startup screen
+  remove    put your old setup back
+H
+    ;;
+esac

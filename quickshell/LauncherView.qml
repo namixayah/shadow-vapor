@@ -12,11 +12,13 @@ Slab {
     }
     signal launched(var app)
     signal closed
+    signal keyboardWanted              // the search field was tapped with a finger
+    property int maxRows: 8
 
     function reset() { input.text = ""; list.currentIndex = 0; input.forceActiveFocus(); }
 
     width: 460
-    height: 64 + (found.length ? Math.min(found.length, 8) * 56 : 56) + 22
+    height: 64 + (found.length ? Math.min(found.length, maxRows) * 56 : 56) + 22
     cut: 30
     flip: true
     line: "#F4B9CB"
@@ -41,6 +43,7 @@ Slab {
         Keys.onUpPressed: list.decrementCurrentIndex()
         Keys.onEscapePressed: root.closed()
         onAccepted: if (root.found[list.currentIndex]) root.launched(root.found[list.currentIndex])
+        TapHandler { acceptedDevices: PointerDevice.TouchScreen; onTapped: root.keyboardWanted() }
         Label { anchors.fill: parent; text: "Find an app"; color: "#C2B2BA"; font.pixelSize: 20; visible: !input.text }
     }
     ListView {

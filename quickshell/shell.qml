@@ -7,6 +7,8 @@ ShellRoot {
     id: root
     property bool menu: false
     property bool keys: true
+    property bool typing: false        // the on-screen keyboard is open
+    onTypingChanged: keyboard.signal(typing ? 12 : 10)   // SIGUSR2 shows it, SIGUSR1 hides it
     readonly property string time: Qt.formatDateTime(clock.date, "HH:mm")
 
     SystemClock { id: clock; precision: SystemClock.Minutes }
@@ -15,7 +17,34 @@ ShellRoot {
 
     IpcHandler { target: "launcher"; function toggle(): void { root.menu = !root.menu; } }
     IpcHandler { target: "keys"; function toggle(): void { root.keys = !root.keys; } }
-    IpcHandler { target: "lock"; function lock(): void { root.menu = false; lock.lock(); } }
+    IpcHandler { target: "touch"; function toggle(): void { root.setTouch(!root.touch); } }
+
+    // The touchscreen switch. niri reads this small file and applies it at once.
+    property bool touch: true
+    function setTouch(on) {
+        touch = on;
+        touchFile.setText("// Written by the Touch button.\n" + (on ? "" : "input {\n    touch {\n        off\n    }\n}\n"));
+    }
+    FileView {
+        id: touchFile
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/niri/shadow-vapor-touch.kdl"
+        printErrors: false
+        onLoaded: root.touch = !/^\s*off\s*$/m.test(text())
+    }
+
+    IpcHandler { target: "keyboard"; function toggle(): void { root.typing = !root.typing; } }
+
+    // The on-screen keyboard for apps. It starts hidden.
+    Process {
+        id: keyboard
+        running: true
+        command: ["wvkbd-mobintl", "--hidden", "-L", "300", "-H", "300", "--fn", "Kagezakura Mono 18",
+            "--landscape-layers", "full,special,emoji", "--bg", "0a0709ff", "--fg", "1c1318ff", "--fg-sp", "2e2229ff",
+            "--press", "f4b9cbff", "--press-sp", "f4b9cbff", "--text", "ffffffff", "--text-sp", "f4b9cbff"]
+        onExited: root.typing = false
+    }
+
+    IpcHandler { target: "lock"; function lock(): void { root.menu = false; root.typing = false; lock.lock(); } }
 
     function launch(app) {
         menu = false;
@@ -64,9 +93,9 @@ ShellRoot {
             PanelWindow {
                 screen: screen.modelData
                 anchors { top: true; left: true; right: true }
-                margins { top: 28; left: 32; right: 32 }
-                implicitHeight: 80
-                exclusiveZone: 80
+                margins { left: 32; right: 32 }
+                implicitHeight: 36
+                exclusiveZone: 36
                 WlrLayershell.namespace: "shadow-vapor-bar"
                 color: "transparent"
                 BarView {
@@ -90,8 +119,21 @@ ShellRoot {
                 color: "transparent"
                 KeysView {
                     width: parent.width
-                    onPicked: action => { if (action === "apps") root.menu = !root.menu; else niri.act(action); }
+                    onPicked: action => { if (action === "apps") root.menu = !root.menu; else if (action === "keyboard") root.typing = !root.typing; else if (action === "touch") root.setTouch(!root.touch); else niri.act(action); }
+                    typing: root.typing
+                    touch: root.touch
                 }
+            }
+
+            // Clicking or tapping anywhere else closes the app menu.
+            PanelWindow {
+                screen: screen.modelData
+                visible: root.menu
+                anchors { top: true; bottom: true; left: true; right: true }
+                exclusiveZone: 0
+                WlrLayershell.namespace: "shadow-vapor-backdrop"
+                color: "transparent"
+                MouseArea { anchors.fill: parent; onClicked: root.menu = false }
             }
 
             PanelWindow {
@@ -112,6 +154,9 @@ ShellRoot {
                     apps: [...DesktopEntries.applications.values]
                     onLaunched: app => root.launch(app)
                     onClosed: root.menu = false
+                    onKeyboardWanted: root.typing = true
+                    // What is left between the bars, and the keyboard when it is open.
+                    maxRows: Math.max(2, Math.min(8, Math.floor((screen.modelData.height - 240 - (root.typing ? 300 : 0)) / 56)))
                 }
             }
         }
