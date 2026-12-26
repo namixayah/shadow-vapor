@@ -1,0 +1,127 @@
+# Made by build/assets.py from build/plymouth.script.in. Edit that file instead.
+# The flower opens one petal at a time while the computer starts.
+
+screen.w = Window.GetWidth();
+screen.h = Window.GetHeight();
+Window.SetBackgroundTopColor(0.04, 0.03, 0.035);
+Window.SetBackgroundBottomColor(0.04, 0.03, 0.035);
+
+# Cover the screen with the 1920x1080 picture, whatever the screen's shape.
+scale = screen.w / 1920;
+if (screen.h / 1080 > scale) scale = screen.h / 1080;
+left = (screen.w - 1920 * scale) / 2;
+top = (screen.h - 1080 * scale) / 2;
+# Text keeps to the screen edge, so it uses a plain height scale.
+ui = screen.h / 1080;
+
+fun load(name, by) {
+  local.img = Image(name);
+  return img.Scale(Math.Int(img.GetWidth() * by), Math.Int(img.GetHeight() * by));
+}
+
+background.sprite = Sprite(load("background.png", scale));
+background.sprite.SetPosition(left, top, 0);
+
+petal[0].x = 1188; petal[0].y = 144;
+petal[1].x = 842; petal[1].y = 289;
+petal[2].x = 1315; petal[2].y = 435;
+petal[3].x = 1226; petal[3].y = 652;
+petal[4].x = 868; petal[4].y = 639;
+for (i = 0; i < 5; i++) {
+  petal[i].sprite = Sprite(load("petal" + i + ".png", scale));
+  petal[i].sprite.SetPosition(left + petal[i].x * scale, top + petal[i].y * scale, 10 - i);
+  petal[i].sprite.SetOpacity(0);
+  petal[i].now = 0;
+}
+heart.x = 1105; heart.y = 419;
+heart.sprite = Sprite(load("heart.png", scale));
+heart.sprite.SetPosition(left + heart.x * scale, top + heart.y * scale, 20);
+
+letter[0].x = 43;
+letter[1].x = 258;
+letter[2].x = 473;
+letter[3].x = 688;
+letter[4].x = 903;
+letter[5].x = 1118;
+for (i = 0; i < 6; i++) {
+  letter[i].line = Sprite(load("letter" + i + "-line.png", ui));
+  letter[i].full = Sprite(load("letter" + i + "-full.png", ui));
+  letter[i].line.SetPosition(letter[i].x * ui, screen.h - 144 * ui, 30);
+  letter[i].full.SetPosition(letter[i].x * ui, screen.h - 144 * ui, 31);
+  letter[i].full.SetOpacity(0);
+  letter[i].now = 0;
+}
+
+progress = 0;
+fun on_progress(time, value) {
+  global.progress = value;
+}
+Plymouth.SetBootProgressFunction(on_progress);
+
+fun ease(now, goal) {
+  if (now < goal) return Math.Min(goal, now + 0.06);
+  return Math.Max(goal, now - 0.06);
+}
+
+fun on_refresh() {
+  for (i = 0; i < 5; i++) {
+    goal = 0;
+    if (Plymouth.GetMode() == "boot" || Plymouth.GetMode() == "") { if (progress * 5.5 > i + 0.5) goal = 1; }
+    else goal = 1;
+    petal[i].now = ease(petal[i].now, goal);
+    petal[i].sprite.SetOpacity(petal[i].now);
+  }
+  for (i = 0; i < 6; i++) {
+    goal = 0;
+    if (progress * 6.5 > i + 0.5) goal = 1;
+    letter[i].now = ease(letter[i].now, goal);
+    letter[i].full.SetOpacity(letter[i].now);
+  }
+}
+Plymouth.SetRefreshFunction(on_refresh);
+
+# Encrypted disks ask for a password here.
+prompt.shown = 0;
+fun show_prompt(on) {
+  if (prompt.shown == 0) {
+    prompt.text = Sprite(load("prompt.png", ui));
+    prompt.text.SetPosition(43 * ui, screen.h * 0.5 - 62 * ui, 40);
+    prompt.field = Sprite(load("field.png", ui));
+    prompt.field.SetPosition(43 * ui, screen.h * 0.5, 40);
+    prompt.dot = load("bullet.png", ui);
+    for (i = 0; i < 20; i++) {
+      prompt.dots[i] = Sprite(prompt.dot);
+      prompt.dots[i].SetPosition((75 + i * 28) * ui, screen.h * 0.5 + 18 * ui, 41);
+    }
+    prompt.shown = 1;
+  }
+  prompt.text.SetOpacity(on);
+  prompt.field.SetOpacity(on);
+  if (on == 0) for (i = 0; i < 20; i++) prompt.dots[i].SetOpacity(0);
+}
+fun on_password(text, bullets) {
+  show_prompt(1);
+  for (i = 0; i < 20; i++) {
+    if (i < bullets) prompt.dots[i].SetOpacity(1);
+    else prompt.dots[i].SetOpacity(0);
+  }
+}
+Plymouth.SetDisplayPasswordFunction(on_password);
+fun on_normal() {
+  if (prompt.shown == 1) show_prompt(0);
+}
+Plymouth.SetDisplayNormalFunction(on_normal);
+
+# Messages such as disk checks.
+note.sprite = Sprite();
+fun on_message(text) {
+  note.sprite.SetOpacity(1);
+  note.image = Image.Text(text, 1, 1, 1);
+  note.sprite.SetImage(note.image);
+  note.sprite.SetPosition(43 * ui, screen.h - 190 * ui, 40);
+}
+Plymouth.SetMessageFunction(on_message);
+fun off_message(text) {
+  note.sprite.SetOpacity(0);
+}
+Plymouth.SetHideMessageFunction(off_message);
