@@ -92,6 +92,11 @@ Mod is the Super (Windows) key. Everything else is niri's default; Mod+Shift+/ s
 
 The screen locks after 10 minutes. Change that in `~/.config/niri/config.kdl`.
 
+## Battery
+
+The top bar shows how full the battery is and how long it will last, or how long until it is
+full while charging. It turns red at 15% or less. Computers without a battery do not show it.
+
 ## Touch
 
 ![The on-screen keyboard and the app menu](docs/touch.png)
