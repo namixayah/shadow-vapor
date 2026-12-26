@@ -28,8 +28,11 @@ main() {
   cp -r "$work" "$home"
   chmod 755 "$home" "$home/install.sh"
 
+  # No step named: the desktop, or an update once the desktop is really installed. A desktop install that
+  # stopped halfway leaves only "terminal" in the list; that is not an installed desktop, so this
+  # installs it (niri, Quickshell and the rest) instead of only updating the terminal.
   if [ $# -eq 0 ]; then
-    if [ -s "${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor/steps" ]; then set -- update; else set -- desktop; fi
+    if grep -qxF desktop "${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor/steps" 2>/dev/null; then set -- update; else set -- desktop; fi
   fi
   # This script arrives through a pipe, so questions must come from the keyboard.
   if { : </dev/tty; } 2>/dev/null; then "$home/install.sh" "$@" </dev/tty; else "$home/install.sh" "$@" </dev/null; fi

@@ -8,7 +8,7 @@ case ${1:-} in
   update)
     # Download all of it first, so a broken connection changes nothing.
     script=$(curl -fsSL "$url") || { echo "Error: could not reach GitHub. Check your connection and try again." >&2; exit 1; }
-    exec bash -c "$script" get.sh
+    exec bash -c "$script" get.sh update
     ;;
   desktop | terminal | login | boot | check | remove)
     [ -x "$home/install.sh" ] || { echo "Error: $home is missing. Run: shadow-vapor update" >&2; exit 1; }

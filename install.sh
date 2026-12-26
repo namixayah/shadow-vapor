@@ -122,10 +122,14 @@ update() {
   local step list
   list=$(cat "$installed" 2>/dev/null) || die "Nothing is installed yet. Start with: ./install.sh desktop"
   for step in $list; do
+    [ "$step" = desktop-started ] && continue
     # The desktop step already includes the terminal.
     if [ "$step" = terminal ] && grep -qxF desktop "$installed"; then continue; fi
     "$step"
   done
+  # A desktop install that stopped halfway (niri never arrived) leaves only "terminal" behind: an update
+  # finishes it instead of assuming it is there.
+  if grep -qxF desktop-started "$installed" 2>/dev/null && ! grep -qxF desktop "$installed"; then desktop; fi
 }
 
 listed=0
@@ -243,6 +247,8 @@ desktop() {
     [ -n "${SHADOW_VAPOR_ANY_VERSION:-}" ] || die "The desktop needs Ubuntu 26.04 or newer. To try anyway, set SHADOW_VAPOR_ANY_VERSION=1. The terminal step works on older versions."
   fi
   if [ -f "$(dirname "$kept")/source" ]; then source=1; fi
+  # Wanted even if it stops halfway, so running the installer again finishes it
+  remember desktop-started
   if [ "$source" = 1 ]; then
     begin 2 "Installing packages"
   else
