@@ -285,7 +285,7 @@ desktop() {
   listed=1
   task "Installing the basics" apt_install swayidle wvkbd fontconfig qt6-wayland qt6-svg-plugins \
     qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript \
-    playerctl brightnessctl wireplumber xdg-desktop-portal-gtk xdg-desktop-portal-gnome gnome-keyring
+    upower playerctl brightnessctl wireplumber xdg-desktop-portal-gtk xdg-desktop-portal-gnome gnome-keyring
   if [ "$source" = 1 ]; then
     build_from_source
   elif command -v niri >/dev/null && command -v qs >/dev/null && ! packaged niri; then

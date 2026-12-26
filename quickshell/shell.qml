@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.UPower
 import Quickshell.Wayland
 
 ShellRoot {
@@ -13,6 +14,17 @@ ShellRoot {
 
     SystemClock { id: clock; precision: SystemClock.Minutes }
     Niri { id: niri }
+
+    // The battery. Computers without one show nothing.
+    readonly property var power: UPower.displayDevice
+    readonly property string powerMode: {
+        switch (power.state) {
+        case UPowerDeviceState.Charging: return "charging";
+        case UPowerDeviceState.FullyCharged: return "full";
+        case UPowerDeviceState.PendingCharge: return "plugged";   // for example, held at a charge limit
+        default: return "using";
+        }
+    }
     Lock { id: lock; time: root.time; date: Qt.formatDateTime(clock.date, "dddd d MMMM") }
 
     IpcHandler { target: "launcher"; function toggle(): void { root.menu = !root.menu; } }
@@ -95,8 +107,8 @@ ShellRoot {
                 screen: screen.modelData
                 anchors { top: true; left: true; right: true }
                 margins { left: 32; right: 32 }
-                implicitHeight: 36
-                exclusiveZone: 36
+                implicitHeight: 39
+                exclusiveZone: 39
                 WlrLayershell.namespace: "shadow-vapor-bar"
                 color: "transparent"
                 BarView {
@@ -105,6 +117,10 @@ ShellRoot {
                     title: niri.title(screen.output)
                     date: Qt.formatDateTime(clock.date, "ddd d MMM")
                     time: root.time
+                    hasBattery: root.power.ready && root.power.isLaptopBattery && root.power.isPresent
+                    battery.level: root.power.percentage
+                    battery.mode: root.powerMode
+                    battery.seconds: root.powerMode === "charging" ? root.power.timeToFull : root.power.timeToEmpty
                     onWorkspaceClicked: idx => { niri.act("focus-monitor", screen.output); niri.act("focus-workspace", String(idx)); }
                 }
             }
