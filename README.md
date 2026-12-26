@@ -86,3 +86,10 @@ The screen locks after 10 minutes. Change that in `~/.config/niri/config.kdl`.
 
 niri draws window frames as plain rectangles, so windows have a thin pink outline
 instead of cut corners and a letter in the corner. Everything else follows it.
+
+## License
+
+- Code, themes and wallpaper: [MIT](LICENSE).
+- The two typefaces in `fonts/`: [SIL Open Font License 1.1](fonts/OFL.txt).
+- `niri/config.kdl`: GPL-3.0-or-later, because its key list comes from
+  [niri's default config](https://github.com/niri-wm/niri/blob/v26.04/resources/default-config.kdl).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Shadow Vapor for niri 26.04.
 // Every option is explained at https://niri-wm.github.io/niri/Configuration:-Introduction.html
 // The key list is niri's own default list. Changed keys: Mod+T, Mod+D, Mod+B and Super+Alt+L.
