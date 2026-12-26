@@ -1,0 +1,32 @@
+#!/bin/sh
+# Keeps you from being locked out. The login screen creates the ready file once it
+# is visible. Without it, the login screen you had before comes back.
+set -u
+ready=/run/shadow-vapor/ready
+link=/etc/systemd/system/display-manager.service
+old=$link.before-shadow-vapor
+failed=/etc/greetd/shadow-vapor/failed
+
+case ${1:-} in
+  watch)
+    n=0
+    while [ "$n" -lt "${GUARD_SECONDS:-45}" ]; do
+      if [ -e "$ready" ]; then exit 0; fi
+      sleep 1
+      n=$((n + 1))
+    done
+    # Someone turned it off in the meantime, so there is nothing to rescue.
+    systemctl is-active --quiet greetd.service || exit 0
+    exec systemctl start shadow-vapor-old-login.service
+    ;;
+  restore)
+    { date; journalctl -b -u greetd.service -n 40 --no-pager 2>&1; } > "$failed"
+    chmod 644 "$failed"
+    if [ ! -e "$old" ]; then exit 1; fi
+    ln -sfn "$(readlink -f "$old")" "$link"
+    systemctl daemon-reload
+    systemctl stop greetd.service
+    systemctl start "$(basename "$(readlink -f "$old")")"
+    ;;
+  *) echo "Usage: login-guard watch|restore" >&2; exit 2 ;;
+esac

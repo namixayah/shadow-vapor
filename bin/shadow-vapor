@@ -10,7 +10,7 @@ case ${1:-} in
     script=$(curl -fsSL "$url") || { echo "Error: could not reach GitHub. Check your connection and try again." >&2; exit 1; }
     exec bash -c "$script" get.sh
     ;;
-  desktop | terminal | login | boot | check | remove)
+  all | desktop | terminal | login | boot | check | remove)
     [ -x "$home/install.sh" ] || { echo "Error: $home is missing. Run: shadow-vapor update" >&2; exit 1; }
     exec "$home/install.sh" "$@"
     ;;
@@ -19,7 +19,8 @@ case ${1:-} in
 Usage: shadow-vapor COMMAND
 
   update    download the newest version and update everything you installed
-  desktop   install the desktop
+  all       install the desktop, login screen and boot screens
+  desktop   install only the desktop
   terminal  install only the terminal style
   login     install the login screen
   boot      install the boot menu and startup screen

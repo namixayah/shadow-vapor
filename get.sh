@@ -29,10 +29,11 @@ main() {
   chmod 755 "$home" "$home/install.sh"
 
   if [ $# -eq 0 ]; then
-    if [ -s "${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor/steps" ]; then set -- update; else set -- desktop; fi
+    if [ -s "${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor/steps" ]; then set -- update; else set -- all; fi
   fi
   # This script arrives through a pipe, so questions must come from the keyboard.
   if { : </dev/tty; } 2>/dev/null; then "$home/install.sh" "$@" </dev/tty; else "$home/install.sh" "$@" </dev/null; fi
+  case " $* " in *" remove "* | *" check "*) return ;; esac
   echo "To update later, run this again, or: shadow-vapor update"
 }
 

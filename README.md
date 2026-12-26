@@ -18,20 +18,20 @@ You need Ubuntu 26.04 or newer, on an Intel, AMD or Arm computer.
 curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash
 ```
 
-This downloads the files to `~/.local/share/shadow-vapor` and sets up the desktop. It
-asks for your password to install packages. You can read
-[the script](get.sh) first.
+This downloads the files to `~/.local/share/shadow-vapor` and sets up the desktop, the
+login screen, the boot menu and the startup screen. It asks for your password to install
+packages. You can read [the script](get.sh) first.
 
-Restart. On the login screen click your name, then the gear button in the corner, pick
-**Niri** and log in. If Niri is not there, run `~/.local/bin/shadow-vapor check`.
+Restart, type your password on the new login screen, and Niri starts. The **Desktop**
+button there picks another desktop, such as Ubuntu's own.
 
-If you like it, add the rest, one at a time:
+If the new login screen does not appear within a minute, your old one comes back by
+itself. `~/.local/bin/shadow-vapor check` then shows what went wrong.
+
+**Only want the desktop?** This keeps your own login and boot screens:
 
 ```bash
-shadow-vapor login
-```
-```bash
-shadow-vapor boot
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- desktop
 ```
 
 **Only want the terminal?** This works on any desktop and on older Ubuntu versions:
@@ -46,7 +46,8 @@ curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh 
 shadow-vapor update
 ```
 
-It updates every step you installed. If you changed `niri/config.kdl` or `foot/foot.ini`,
+If you have the desktop, this adds the login and boot screens too, unless you chose only
+the desktop. If you changed `niri/config.kdl` or `foot/foot.ini`,
 your version stays and the new one is saved next to it, ending in `.new`.
 
 To undo all of it:
@@ -61,7 +62,7 @@ run by Ubuntu. If you would rather not use it, or it stops working, build both f
 their source code:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- --from-source desktop
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- --from-source all
 ```
 
 **If the login screen ever fails,** press Ctrl+Alt+F3, log in there, and run

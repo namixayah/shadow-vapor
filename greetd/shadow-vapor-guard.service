@@ -1,0 +1,6 @@
+[Unit]
+Description=Bring back the old login screen if the Shadow Vapor one does not appear
+After=greetd.service
+
+[Service]
+ExecStart=/usr/local/lib/shadow-vapor/login-guard watch
