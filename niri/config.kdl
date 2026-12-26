@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shadow Vapor for niri 26.04.
 // Every option is explained at https://niri-wm.github.io/niri/Configuration:-Introduction.html
-// The key list is niri's own default list. Changed keys: Mod+T, Mod+Shift+T, Mod+D, Mod+B and Super+Alt+L.
+// The key list is niri's own default list. Changed keys: Mod+T, Mod+Shift+T, Mod+D, Mod+B, Super+Alt+L,
+// and the arrow keys with Mod+Shift, Mod+Alt and Mod+Ctrl+Alt.
 
 input {
     keyboard {
@@ -175,10 +176,23 @@ binds {
     Mod+Ctrl+Home { move-column-to-first; }
     Mod+Ctrl+End  { move-column-to-last; }
 
-    Mod+Shift+Left  { focus-monitor-left; }
-    Mod+Shift+Down  { focus-monitor-down; }
-    Mod+Shift+Up    { focus-monitor-up; }
-    Mod+Shift+Right { focus-monitor-right; }
+    // Place the window. At the edge it goes on to the next screen or workspace.
+    Mod+Shift+Left  hotkey-overlay-title="Move the window left" { move-column-left-or-to-monitor-left; }
+    Mod+Shift+Right hotkey-overlay-title="Move the window right" { move-column-right-or-to-monitor-right; }
+    Mod+Shift+Up    hotkey-overlay-title="Move the window up" { move-window-up-or-to-workspace-up; }
+    Mod+Shift+Down  hotkey-overlay-title="Move the window down" { move-window-down-or-to-workspace-down; }
+
+    // Stack the window with its neighbor, or take it out of the stack again.
+    Mod+Alt+Left  hotkey-overlay-title="Stack the window to the left" { consume-or-expel-window-left; }
+    Mod+Alt+Right hotkey-overlay-title="Stack the window to the right" { consume-or-expel-window-right; }
+    Mod+Alt+Up    hotkey-overlay-title="Make the window taller" { set-window-height "+10%"; }
+    Mod+Alt+Down  hotkey-overlay-title="Make the window shorter" { set-window-height "-10%"; }
+
+    // Go to another screen.
+    Mod+Ctrl+Alt+Left  { focus-monitor-left; }
+    Mod+Ctrl+Alt+Down  { focus-monitor-down; }
+    Mod+Ctrl+Alt+Up    { focus-monitor-up; }
+    Mod+Ctrl+Alt+Right { focus-monitor-right; }
     Mod+Shift+H     { focus-monitor-left; }
     Mod+Shift+J     { focus-monitor-down; }
     Mod+Shift+K     { focus-monitor-up; }

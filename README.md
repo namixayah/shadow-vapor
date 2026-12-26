@@ -76,6 +76,11 @@ Mod is the Super (Windows) key. Everything else is niri's default; Mod+Shift+/ s
 | Mod+D | Open an app |
 | Mod+T | Open a terminal |
 | Mod+Left, Mod+Right | Go to the next window |
+| Mod+Shift+Left, Right | Move the window left or right, then on to the next screen |
+| Mod+Shift+Up, Down | Move the window up or down, then on to the next workspace |
+| Mod+Alt+Left, Right | Stack the window with its neighbor, or take it out again |
+| Mod+Alt+Up, Down | Make a stacked window taller or shorter |
+| Mod+Ctrl+Alt+arrows | Go to another screen |
 | Mod+R | Change the window's width |
 | Mod+F | Fill the screen's width |
 | Mod+O | See all workspaces |
@@ -91,10 +96,11 @@ The screen locks after 10 minutes. Change that in `~/.config/niri/config.kdl`.
 
 Made for a touchscreen laptop such as the ASUS ProArt P14.
 
-- **Keyboard** at the bottom of the screen opens an on-screen keyboard. The lock and login
-  screens have their own.
-- **Touch** next to it turns the touchscreen off and on. When it is off, use the touchpad or
-  `Mod+Shift+T` to turn it back on.
+- **Touch**, in the bottom right corner, turns the touchscreen off and on. When it is off,
+  use the touchpad or `Mod+Shift+T` to turn it back on.
+- **Keyboard** opens an on-screen keyboard. The button is only there while touch is on. The
+  lock and login screens have their own keyboard.
+- **Apps** opens the app menu.
 - In the overview, drag with one finger to scroll, and hold a window to move it.
 
 ## Terminal
