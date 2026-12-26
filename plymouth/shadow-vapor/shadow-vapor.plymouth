@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Shadow Vapor
+Description=A cut cherry blossom that opens while the computer starts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/shadow-vapor
+ScriptFile=/usr/share/plymouth/themes/shadow-vapor/shadow-vapor.script

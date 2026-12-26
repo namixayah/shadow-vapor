@@ -1,0 +1,24 @@
+// niri, used only to show the login screen.
+input {
+    keyboard {
+        numlock
+    }
+    touchpad {
+        tap
+    }
+}
+hotkey-overlay {
+    skip-at-startup
+}
+gestures {
+    hot-corners {
+        off
+    }
+}
+layout {
+    background-color "#0a0709"
+}
+// When the login screen closes, niri closes too and greetd starts the desktop.
+spawn-sh-at-startup "qs -p /etc/greetd/shadow-vapor/shell/greeter.qml; niri msg action quit --skip-confirmation"
+binds {
+}
