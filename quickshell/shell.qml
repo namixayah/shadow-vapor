@@ -23,6 +23,7 @@ ShellRoot {
     property bool touch: true
     function setTouch(on) {
         touch = on;
+        if (!on) typing = false;
         touchFile.setText("// Written by the Touch button.\n" + (on ? "" : "input {\n    touch {\n        off\n    }\n}\n"));
     }
     FileView {
@@ -117,9 +118,11 @@ ShellRoot {
                 exclusiveZone: 48
                 WlrLayershell.namespace: "shadow-vapor-keys"
                 color: "transparent"
+                mask: Region { item: buttons }
                 KeysView {
-                    width: parent.width
-                    onPicked: action => { if (action === "apps") root.menu = !root.menu; else if (action === "keyboard") root.typing = !root.typing; else if (action === "touch") root.setTouch(!root.touch); else niri.act(action); }
+                    id: buttons
+                    anchors.right: parent.right
+                    onPicked: action => { if (action === "apps") root.menu = !root.menu; else if (action === "keyboard") root.typing = !root.typing; else if (action === "touch") root.setTouch(!root.touch); }
                     typing: root.typing
                     touch: root.touch
                 }

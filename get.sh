@@ -33,14 +33,14 @@ main() {
   case $(uname -m) in
     aarch64 | arm64) echo "Arm computer: niri and Quickshell will be built from their source code (15-30 minutes)." ;;
   esac
-  # No step named: the desktop, or an update once the desktop is really installed. A desktop install that
-  # stopped halfway leaves only "terminal" in the list; that is not an installed desktop, so this
-  # installs it (niri, Quickshell and the rest) instead of only updating the terminal.
+  # No step named: everything, or an update once the desktop is installed or was started. An update also
+  # finishes a desktop install that stopped halfway.
   if [ $# -eq 0 ]; then
-    if grep -qxF desktop "${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor/steps" 2>/dev/null; then set -- update; else set -- desktop; fi
+    if grep -qxE 'desktop|desktop-started' "${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor/steps" 2>/dev/null; then set -- update; else set -- all; fi
   fi
   # This script arrives through a pipe, so questions must come from the keyboard.
   if { : </dev/tty; } 2>/dev/null; then "$home/install.sh" "$@" </dev/tty; else "$home/install.sh" "$@" </dev/null; fi
+  case " $* " in *" remove "* | *" check "*) return ;; esac
   echo "To update later, run this again, or: shadow-vapor update"
 }
 
