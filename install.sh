@@ -67,6 +67,7 @@ Steps, best done one at a time:
   login     replaces your login screen (needs desktop first)
   boot      GRUB boot menu and startup screen
   update    installs the newest version of the steps you already have
+  check     finds out why Niri is not on the login screen, and changes nothing
   remove    puts back everything the steps above replaced
 
   --from-source   build niri and Quickshell from their source code instead of
@@ -166,7 +167,6 @@ install_niri() {
   local from=$build/niri
   sudo install -Dm755 "$from/target/release/niri" /usr/local/bin/niri
   sudo install -Dm755 "$from/resources/niri-session" /usr/local/bin/niri-session
-  sudo install -Dm644 "$from/resources/niri.desktop" /usr/local/share/wayland-sessions/niri.desktop
   sudo install -Dm644 "$from/resources/niri-portals.conf" /usr/local/share/xdg-desktop-portal/niri-portals.conf
   sudo install -Dm644 "$from/resources/niri-shutdown.target" /etc/systemd/user/niri-shutdown.target
   sed 's#/usr/bin/niri#/usr/local/bin/niri#' "$from/resources/niri.service" | sudo tee /etc/systemd/user/niri.service >/dev/null
@@ -252,14 +252,64 @@ desktop() {
   fi
 
   terminal
-  begin 2 "Copying the desktop"
+  begin 3 "Copying the desktop"
   task "Copying the settings" desktop_files
+  task "Adding Niri to the login screen" session_entry
   task "Checking the settings" niri validate -c "$config/niri/config.kdl"
   remember desktop
   if [ "$source" = 1 ]; then touch "$(dirname "$kept")/source"; fi
   tell_new "$config/niri/config.kdl"
-  say "All set. Log out, choose Niri on the login screen (the gear button in GNOME), and log in."
+  say "All set. Restart the computer to finish."
+  echo "On the login screen, click your name first. Then click the gear button in the corner, choose Niri and log in."
+  echo "If Niri is not there, run: ~/.local/bin/shadow-vapor check"
 }
+# The niri package brings its own entry. This covers every other way to get niri.
+session=/usr/share/wayland-sessions/niri.desktop
+session_entry() {
+  if ! command -v niri-session >/dev/null; then echo "niri-session is missing, so niri is not installed completely."; return 1; fi
+  if [ -e "$session" ] && ! grep -qxF "$session" "$kept" 2>/dev/null; then return; fi
+  keep sudo "$session"
+  sudo install -Dm644 "$here/niri/niri.desktop" "$session"
+}
+
+# Looks for reasons why Niri is not on the login screen. Changes nothing.
+check() {
+  local bad=0 manager conf version last
+  good() { printf '  ok       %s\n' "$1"; }
+  wrong() { bad=$((bad + 1)); printf '  PROBLEM  %s\n           %s\n' "$1" "$2"; }
+  say "Checking Shadow Vapor"
+  version=$(. /etc/os-release && printf '%s' "$PRETTY_NAME")
+  if [ "$(. /etc/os-release && printf '%s\n' 26.04 "${VERSION_ID:-0}" | sort -V | head -n 1)" = 26.04 ]; then good "$version, $(uname -m)"
+  else wrong "This is $version. The desktop needs Ubuntu 26.04." "The install stops before it adds niri. Upgrade Ubuntu first."; fi
+  if command -v niri >/dev/null; then good "$(niri --version 2>&1 | head -n 1)"; else wrong "niri is not installed." "The install did not finish. Run: ~/.local/bin/shadow-vapor desktop, or the install command again."; fi
+  if command -v niri-session >/dev/null; then good "niri-session"; else wrong "niri-session is missing." "Run the install command again."; fi
+  if command -v qs >/dev/null; then good "$(qs --version 2>&1 | head -n 1)"; else wrong "Quickshell is not installed." "Run the install command again."; fi
+  if [ -f "$session" ]; then good "Niri is in the login screen's list"; else wrong "Niri is not in the login screen's list." "Run the install command again."; fi
+  if [ -f "$config/niri/config.kdl" ] && command -v niri >/dev/null; then
+    if niri validate -c "$config/niri/config.kdl" >/dev/null 2>&1; then good "niri settings"; else wrong "The niri settings have a mistake." "See it with: niri validate"; fi
+  fi
+  manager=$(basename "$(readlink -f /etc/systemd/system/display-manager.service 2>/dev/null)" .service)
+  good "Login screen program: ${manager:-none found}"
+  for conf in /etc/gdm3/custom.conf /etc/gdm3/daemon.conf /run/gdm3/custom.conf; do
+    [ -r "$conf" ] || continue
+    if grep -qiE '^[[:space:]]*WaylandEnable[[:space:]]*=[[:space:]]*false' "$conf"; then
+      wrong "Wayland is turned off in $conf, which hides Niri." "The graphics driver or a setting did this. Send this whole report."
+    fi
+    if grep -qiE '^[[:space:]]*AutomaticLoginEnable[[:space:]]*=[[:space:]]*true' "$conf"; then
+      wrong "Automatic login is on, so the login screen is skipped." "Turn it off in Settings, System, Users. Then restart."
+    fi
+  done
+  if [ -d /sys/module/nvidia_drm ]; then good "NVIDIA driver $(cat /sys/module/nvidia/version 2>/dev/null || echo loaded)"; fi
+  last=$(find /tmp -maxdepth 1 -name 'shadow-vapor.*.log' -user "$(id -un)" -size +0 -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
+  if [ -n "$last" ]; then wrong "An install stopped with an error. Its last lines:" "$last"; tail -n 15 "$last" | sed 's/^/           /'; fi
+  if [ "$bad" = 0 ]; then
+    say "Everything is in place"
+    echo "Restart the computer. On the login screen, click your name, then the gear button in the corner."
+  else
+    say "Found $bad problem(s), marked above"
+  fi
+}
+
 add_ppa() {
   apt_install software-properties-common
   sudo add-apt-repository -y ppa:avengemedia/danklinux
@@ -337,6 +387,7 @@ remove() {
   say "Putting your files back"
   restore "$config/niri/config.kdl"
   restore "$config/foot/foot.ini"
+  restore sudo "$session"
   unhook
   rm -rf "$config/shadow-vapor" "$HOME/.local/bin/shadow-vapor" "$config/niri/shadow-vapor-touch.kdl" "$config/niri/config.kdl.new" "$config/foot/foot.ini.new"
   restore "$config/quickshell/shadow-vapor"
@@ -365,7 +416,7 @@ for arg in "$@"; do
   case $arg in
     --from-source) source=1 ;;
     -h|--help) usage; exit 0 ;;
-    desktop|terminal|login|boot|update|remove) steps+=("$arg") ;;
+    desktop|terminal|login|boot|update|check|remove) steps+=("$arg") ;;
     *) usage >&2; die "Unknown step: $arg" ;;
   esac
 done
