@@ -68,6 +68,8 @@ Or one at a time:
             Works on any desktop.
   login     replaces your login screen (needs desktop first)
   boot      GRUB boot menu and startup screen
+  vapor     the new Vapor desktop with its own compositor, next to what you have.
+            Pick Vapor on the login screen. Not tried on a real computer yet.
   update    installs the newest version of the steps you already have
   check     finds out why Niri is not on the login screen, and changes nothing
   remove    puts back everything the steps above replaced
@@ -124,7 +126,11 @@ update() {
   local step list
   list=$(cat "$installed" 2>/dev/null) || die "Nothing is installed yet. Start with: ./install.sh all"
   # The desktop comes with its login and boot screens, unless you asked for less.
-  if grep -qxE 'desktop|desktop-started' "$installed" && [ ! -f "$(dirname "$kept")/chosen" ]; then all; return; fi
+  if grep -qxE 'desktop|desktop-started' "$installed" && [ ! -f "$(dirname "$kept")/chosen" ]; then
+    all
+    if grep -qxF vapor "$installed"; then vapor; fi
+    return
+  fi
   for step in $list; do
     [ "$step" = desktop-started ] && continue
     # The desktop step already includes the terminal.
@@ -474,6 +480,64 @@ login_switch() {
   sudo systemctl daemon-reload
 }
 
+# Vapor: its own compositor, built here from this folder, and the shell that goes with it.
+vapor() {
+  begin 5 "Installing Vapor"
+  task "Updating the package list" refresh_list
+  listed=1
+  if ! available libwlroots-0.19-dev; then die "Vapor needs Ubuntu 26.04, for its wlroots 0.19."; fi
+  task "Installing what it is built with" apt_install meson ninja-build gcc pkgconf libwayland-dev wayland-protocols \
+    libwlroots-0.19-dev libxkbcommon-dev libinput-dev libxcb1-dev libxcb-icccm4-dev
+  task "Installing what it runs with" apt_install xwayland python3-gi python3-gi-cairo gir1.2-gtk-4.0 \
+    gir1.2-gtk4layershell-1.0 gir1.2-vte-3.91 gir1.2-nm-1.0 gir1.2-polkit-1.0 network-manager wpasupplicant \
+    nm-connection-editor network-manager-openvpn-gnome ca-certificates bluez upower power-profiles-daemon wireplumber \
+    pulseaudio-utils brightnessctl playerctl swayidle wlopm wlr-randr grim wl-clipboard fontconfig nano man-db \
+    xdg-utils xdg-user-dirs xdg-desktop-portal-wlr xdg-desktop-portal-gtk gnome-keyring
+  task "Building the compositor" vapor_build
+  task "Copying the desktop" vapor_files
+  remember vapor
+  ending "Vapor is installed. Log out, choose Vapor on the login screen, and sign in." \
+    "Your other desktops are still there. If Vapor does not start, choose one of them." \
+    "What went wrong is then in ~/.local/state/vapor.log"
+}
+vapor_build() {
+  local work code=0
+  work=$(mktemp -d)
+  { meson setup "$work" "$here/vapor/compositor" --buildtype=release && ninja -C "$work" && "$work/vapor" --version &&
+    sudo install -Dm755 "$work/vapor" /usr/local/bin/vapor; } || code=1
+  rm -rf "$work"
+  return "$code"
+}
+vapor_tools="vapor-shell vapor-term vapor-files vapor-system vapor-lock"
+vapor_units="vapor-session.target vapor-shell.service vapor-idle.service"
+vapor_files() {
+  local name from=$here/vapor
+  sudo rm -rf /usr/local/lib/vapor
+  sudo mkdir -p /usr/local/lib/vapor
+  sudo cp -r "$from/shell/bin" "$from/shell/vaporshell" "$from/shell/art" /usr/local/lib/vapor/
+  sudo chmod -R u=rwX,go=rX /usr/local/lib/vapor
+  for name in $vapor_tools; do sudo ln -sfn "/usr/local/lib/vapor/bin/$name" "/usr/local/bin/$name"; done
+  for name in $vapor_units; do sudo install -Dm644 "$from/session/$name" "/usr/local/lib/systemd/user/$name"; done
+  sudo install -Dm755 "$from/session/vapor-session" /usr/local/bin/vapor-session
+  sudo install -Dm755 "$from/session/vapor-startup" /usr/local/libexec/vapor-startup
+  sudo install -Dm644 "$from/session/vapor.desktop" /usr/share/wayland-sessions/vapor.desktop
+  sudo install -Dm644 "$from/session/portals.conf" /usr/local/share/xdg-desktop-portal/vapor-portals.conf
+  sudo install -Dm644 "$from/session/pam" /etc/pam.d/vapor-lock
+  for name in "$from"/session/apps/*.desktop; do sudo install -Dm644 "$name" "/usr/local/share/applications/$(basename "$name")"; done
+  sudo install -Dm644 "$from/shell/art/MPLUS1Code.ttf" /usr/local/share/fonts/vapor/MPLUS1Code.ttf
+  fc-cache -f /usr/local/share/fonts/vapor
+  settings_into "$from/session/vapor.conf" "$config/vapor/vapor.conf"
+}
+vapor_remove() {
+  local name
+  for name in $vapor_tools vapor vapor-session; do sudo rm -f "/usr/local/bin/$name"; done
+  for name in $vapor_units; do sudo rm -f "/usr/local/lib/systemd/user/$name"; done
+  for name in Shell Files System; do sudo rm -f "/usr/local/share/applications/org.shadowvapor.$name.desktop"; done
+  sudo rm -rf /usr/local/lib/vapor /usr/local/share/fonts/vapor /usr/local/libexec/vapor-startup \
+    /usr/share/wayland-sessions/vapor.desktop /usr/local/share/xdg-desktop-portal/vapor-portals.conf /etc/pam.d/vapor-lock
+  rm -rf "$config/vapor"
+}
+
 rebuild_startup() {
   if command -v update-initramfs >/dev/null; then sudo update-initramfs -u; elif command -v dracut >/dev/null; then sudo dracut --force; fi
 }
@@ -532,6 +596,7 @@ remove() {
     sudo rm -rf /etc/default/grub.d/shadow-vapor.cfg /boot/grub/themes/shadow-vapor
     sudo update-grub
   fi
+  if grep -qxF vapor "$installed" 2>/dev/null; then vapor_remove; fi
   sudo rm -rf /usr/local/share/fonts/shadow-vapor
   rm -f "$kept" "$sums" "$installed" "$(dirname "$kept")/source" "$(dirname "$kept")/chosen"
   say "Done. Programs such as niri and foot are still installed."
@@ -542,7 +607,7 @@ for arg in "$@"; do
   case $arg in
     --from-source) source=1 ;;
     -h|--help) usage; exit 0 ;;
-    all|desktop|terminal|login|boot|update|check|remove) steps+=("$arg") ;;
+    all|desktop|terminal|login|boot|vapor|update|check|remove) steps+=("$arg") ;;
     *) usage >&2; die "Unknown step: $arg" ;;
   esac
 done

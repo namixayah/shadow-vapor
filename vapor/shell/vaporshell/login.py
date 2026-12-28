@@ -1,11 +1,7 @@
-"""Checks passwords: PAM for the lock screen, greetd for the login screen."""
+"""Checks the password for the lock screen, through PAM."""
 
 import ctypes
 import ctypes.util
-import json
-import os
-import socket
-import struct
 
 _PROMPT_HIDDEN, _PROMPT_SHOWN = 1, 2
 
@@ -58,41 +54,3 @@ def check_password(user, password, service="vapor-lock"):
         pam.pam_setcred(handle, 0x10)  # refreshes network sign-ins such as Kerberos
     pam.pam_end(handle, result)
     return result == 0
-
-
-class Greetd:
-    """The login service's side of the conversation. Also slow."""
-
-    def __init__(self):
-        self._peer = socket.socket(socket.AF_UNIX)
-        self._peer.connect(os.environ["GREETD_SOCK"])
-
-    def _ask(self, **message):
-        data = json.dumps(message).encode()
-        self._peer.sendall(struct.pack("=I", len(data)) + data)
-        size = struct.unpack("=I", self._read(4))[0]
-        return json.loads(self._read(size))
-
-    def _read(self, size):
-        data = b""
-        while len(data) < size:
-            part = self._peer.recv(size - len(data))
-            if not part:
-                raise ConnectionError("The login service stopped.")
-            data += part
-        return data
-
-    def sign_in(self, user, password, command):
-        """Starts the desktop, or returns what went wrong."""
-        answer = self._ask(type="create_session", username=user)
-        while answer["type"] == "auth_message":
-            asks = answer["auth_message_type"] in ("secret", "visible")
-            answer = self._ask(type="post_auth_message_response", response=password if asks else None)
-        if answer["type"] == "success":
-            answer = self._ask(type="start_session", cmd=command, env=[])
-        if answer["type"] == "success":
-            return None
-        self._ask(type="cancel_session")
-        if answer.get("error_type") == "auth_error":
-            return "That password did not work."
-        return answer.get("description", "The login service could not start the desktop.")

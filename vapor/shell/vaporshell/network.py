@@ -4,7 +4,7 @@ import os
 import uuid
 from dataclasses import dataclass
 
-from gi.repository import NM, GLib
+from gi.repository import NM, GLib, GObject
 
 OPEN, OWE, WEP, PSK, SAE, EAP, EAP192 = "open", "owe", "wep", "psk", "sae", "eap", "eap192"
 SECURITY_NAMES = {
@@ -338,7 +338,8 @@ class Networks:
 
         def finish(message):
             for source, handler in handlers:
-                source.disconnect(handler)
+                # NM.Device has a disconnect() of its own, so this one is named in full.
+                GObject.signal_handler_disconnect(source, handler)
             handlers.clear()
             done(message)
             self._on_change()

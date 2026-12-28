@@ -1,0 +1,5 @@
+[Unit]
+Description=Vapor desktop
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target vapor-shell.service vapor-idle.service xdg-desktop-autostart.target
+After=graphical-session-pre.target

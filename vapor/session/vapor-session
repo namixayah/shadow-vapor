@@ -1,0 +1,15 @@
+#!/bin/sh
+# Starts Vapor from the login screen, with the services other apps expect.
+export XDG_CURRENT_DESKTOP=vapor XDG_SESSION_DESKTOP=vapor XDG_SESSION_TYPE=wayland
+export QT_QPA_PLATFORM="wayland;xcb" MOZ_ENABLE_WAYLAND=1 ELECTRON_OZONE_PLATFORM_HINT=auto
+# shellcheck source=/dev/null
+[ -r "$HOME/.profile" ] && . "$HOME/.profile"
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}"
+log=${XDG_STATE_HOME:-$HOME/.local/state}/vapor.log
+[ -e "$log" ] && mv "$log" "$log.old"
+
+/usr/local/bin/vapor --startup /usr/local/libexec/vapor-startup >"$log" 2>&1
+code=$?
+systemctl --user stop vapor-session.target
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY VAPOR_SOCKET XDG_CURRENT_DESKTOP
+exit $code

@@ -1,0 +1,12 @@
+[Unit]
+Description=Locks Vapor when it is left alone, and before sleep
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/swayidle -w \
+    timeout 600 vapor-lock \
+    timeout 660 "wlopm --off '*'" resume "wlopm --on '*'" \
+    before-sleep vapor-lock \
+    lock vapor-lock
+Restart=on-failure
+Slice=session.slice

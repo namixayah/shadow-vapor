@@ -7,7 +7,7 @@
 #include "vapor.h"
 
 static const char *const default_binds[] = {
-    "Super+Return foot",
+    "Super+Return vapor-term",
     "Super+l loginctl lock-session",
     "Print grim \"$(xdg-user-dir PICTURES)/$(date +%F-%H%M%S).png\"",
     "XF86AudioRaiseVolume wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+",
@@ -114,7 +114,7 @@ static FILE *open_config(void) {
 
 void config_load(struct config *config) {
     wl_list_init(&config->binds);
-    config->typing_apps = strdup("foot footclient org.shadowvapor.Shell org.shadowvapor.Editor");
+    config->typing_apps = strdup("foot footclient org.shadowvapor.Shell");
     config->startup = strdup("vapor-shell");
     config->tap = true;
     config->natural_scroll = true;

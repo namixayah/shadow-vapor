@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Vapor
+Comment=Shadow Vapor, with its own compositor
+Exec=/usr/local/bin/vapor-session
+Type=Application
+DesktopNames=vapor
