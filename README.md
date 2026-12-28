@@ -14,14 +14,15 @@ wallpaper and two custom typefaces.
 
 Vapor does not use niri. It has its own Wayland compositor, written in C with
 [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19, and its own bar, command line,
-panels, terminal, file viewer and lock screen. It installs next to the niri desktop. It has only
-been tested on simulated screens and Wi-Fi so far, not on a real laptop.
+panels, terminal, file viewer and lock screen. It installs next to the desktops you have,
+together with the matching login and boot screens. The login screen is still drawn by niri.
+Vapor has only been tested on simulated screens and Wi-Fi so far.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- vapor
 ```
 
-Log out and choose Vapor on the login screen.
+Restart, type your password, and Vapor starts. The Desktop button on the login screen has your other desktops.
 
 - One window is in front. When a new one opens, older ones shrink into the background.
 - Press the Windows key to type a command or search. Each word is explained as you type.
@@ -29,6 +30,7 @@ Log out and choose Vapor on the login screen.
 - Settings, Wi-Fi, Bluetooth, sound and power are panels for the keyboard: arrows, Enter, Esc.
 - Wi-Fi covers open, OWE, WPA2 and WPA3 networks, and work or school networks (PEAP, TTLS, TLS, PWD).
 - Your settings are in `~/.config/vapor/vapor.conf`. The log is `~/.local/state/vapor.log`.
+- Black screen? Choose **Vapor (safe graphics)** on the login screen, and send what `vapor-report` prints.
 
 `vapor/tests` has the checks: `python3 vapor/tests/test_text.py` needs nothing else, and
 `wifi-vm.sh` signs in to real access points on simulated radios.

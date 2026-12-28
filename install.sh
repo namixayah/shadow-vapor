@@ -66,10 +66,10 @@ Or one at a time:
   desktop   niri, the bar, app menu, lock screen, wallpaper, and the terminal step
   terminal  only the terminal: foot, its colors and font, and the bash prompt.
             Works on any desktop.
-  login     replaces your login screen (needs desktop first)
+  login     replaces your login screen (it is drawn by niri, which this adds if needed)
   boot      GRUB boot menu and startup screen
-  vapor     the new Vapor desktop with its own compositor, next to what you have.
-            Pick Vapor on the login screen. Not tried on a real computer yet.
+  vapor     the new Vapor desktop with its own compositor, next to the desktops you
+            have, and the matching login and boot screens
   update    installs the newest version of the steps you already have
   check     finds out why Niri is not on the login screen, and changes nothing
   remove    puts back everything the steps above replaced
@@ -278,6 +278,28 @@ terminal_files() {
   } >> "$bashrc"
 }
 
+niri_and_quickshell() {
+  if [ "$source" = 1 ]; then
+    build_from_source
+  elif command -v niri >/dev/null && command -v qs >/dev/null && ! packaged niri; then
+    # You installed these another way, so they stay as they are.
+    task "Checking niri" command -v niri
+    task "Checking Quickshell" command -v qs
+  else
+    task "Adding the niri package source" add_ppa
+    if available niri && available quickshell; then
+      task "Installing niri and Quickshell" apt_install niri quickshell
+    else
+      # Nothing for this processor or Ubuntu version: build both here instead of stopping halfway.
+      task "No niri packages for $(dpkg --print-architecture), building instead" remove_ppa
+      echo
+      echo "The niri package source has no niri or Quickshell for this computer ($(dpkg --print-architecture))."
+      echo "Building both from their source code instead. This takes a while."
+      source=1
+      build_from_source
+    fi
+  fi
+}
 desktop() {
   local version
   version=$(. /etc/os-release && [ "${ID:-}" = ubuntu ] && printf '%s' "${VERSION_ID:-}") || version=
@@ -302,28 +324,9 @@ desktop() {
     network-manager pciutils
   # the drawer opens over the desktop with gtk4-layer-shell; without it, it opens as a normal window
   if available gir1.2-gtk4layershell-1.0; then
-    task "Installing the drawer's overlay library" apt_install gir1.2-gtk4layershell-1.0
+    task "Installing the drawer's overlay library" apt_install gir1.2-gtk4layershell-1.0 libgtk4-layer-shell0
   fi
-  if [ "$source" = 1 ]; then
-    build_from_source
-  elif command -v niri >/dev/null && command -v qs >/dev/null && ! packaged niri; then
-    # You installed these another way, so they stay as they are.
-    task "Checking niri" command -v niri
-    task "Checking Quickshell" command -v qs
-  else
-    task "Adding the niri package source" add_ppa
-    if available niri && available quickshell; then
-      task "Installing niri and Quickshell" apt_install niri quickshell
-    else
-      # Nothing for this processor or Ubuntu version: build both here instead of stopping halfway.
-      task "No niri packages for $(dpkg --print-architecture), building instead" remove_ppa
-      echo
-      echo "The niri package source has no niri or Quickshell for this computer ($(dpkg --print-architecture))."
-      echo "Building both from their source code instead. This takes a while."
-      source=1
-      build_from_source
-    fi
-  fi
+  niri_and_quickshell
   if [ -d /sys/module/nvidia ]; then task "Setting up the NVIDIA driver for niri" nvidia_files; fi
 
   terminal
@@ -390,6 +393,7 @@ check() {
   fi
   last=$(find /tmp -maxdepth 1 -name 'shadow-vapor.*.log' -user "$(id -un)" -size +0 -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
   if [ -n "$last" ]; then wrong "An install stopped with an error. Its last lines:" "$last"; tail -n 15 "$last" | sed 's/^/           /'; fi
+  if [ -x /usr/local/bin/vapor ]; then say "Vapor"; "$here/vapor/session/vapor-report"; fi
   if [ "$bad" = 0 ]; then
     say "Everything is in place"
     echo "Restart the computer. On the login screen, click your name, then the gear button in the corner."
@@ -442,7 +446,16 @@ apps_files() {
 }
 
 login() {
-  if ! command -v niri >/dev/null || ! command -v qs >/dev/null; then die "Run ./install.sh desktop first."; fi
+  if ! command -v niri >/dev/null || ! command -v qs >/dev/null; then
+    # The login screen is drawn by Quickshell on niri, also when the desktop is Vapor.
+    begin 4 "Installing what the login screen needs"
+    task "Updating the package list" refresh_list
+    listed=1
+    task "Installing the basics" apt_install fontconfig qt6-wayland qt6-svg-plugins qml6-module-qtquick \
+      qml6-module-qtquick-window qml6-module-qtqml-workerscript
+    niri_and_quickshell
+    if [ -d /sys/module/nvidia ]; then task "Setting up the NVIDIA driver for niri" nvidia_files; fi
+  fi
   begin 3 "Installing the login screen"
   local link=/etc/systemd/system/display-manager.service
   # Installing greetd can change this link, so keep the original before that.
@@ -488,7 +501,7 @@ login_switch() {
 
 # Vapor: its own compositor, built here from this folder, and the shell that goes with it.
 vapor() {
-  begin 5 "Installing Vapor"
+  begin 6 "Installing Vapor"
   task "Updating the package list" refresh_list
   listed=1
   # Ubuntu 26.04 and its RTX Spark image have wlroots 0.19 in "universe", which can be turned off.
@@ -497,16 +510,39 @@ vapor() {
   task "Installing what it is built with" apt_install meson ninja-build gcc pkgconf libwayland-dev wayland-protocols \
     libwlroots-0.19-dev libxkbcommon-dev libinput-dev libxcb1-dev libxcb-icccm4-dev
   task "Installing what it runs with" apt_install xwayland python3-gi python3-gi-cairo gir1.2-gtk-4.0 \
-    gir1.2-gtk4layershell-1.0 gir1.2-vte-3.91 gir1.2-nm-1.0 gir1.2-polkit-1.0 network-manager wpasupplicant \
+    gir1.2-gtk4layershell-1.0 gir1.2-gtk4sessionlock-1.0 libgtk4-layer-shell0 gir1.2-vte-3.91 gir1.2-nm-1.0 gir1.2-polkit-1.0 network-manager wpasupplicant \
     nm-connection-editor network-manager-openvpn-gnome ca-certificates bluez upower power-profiles-daemon wireplumber \
     pulseaudio-utils brightnessctl playerctl swayidle wlopm wlr-randr grim wl-clipboard fontconfig nano man-db \
     xdg-utils xdg-user-dirs xdg-desktop-portal-wlr xdg-desktop-portal-gtk gnome-keyring
   task "Building the compositor" vapor_build
   task "Copying the desktop" vapor_files
+  task "Checking that the desktop can start" vapor_check
   remember vapor
   ending "Vapor is installed. Log out, choose Vapor on the login screen, and sign in." \
     "Your other desktops are still there. If Vapor does not start, choose one of them." \
     "What went wrong is then in ~/.local/state/vapor.log"
+}
+# Finds a missing library now, and not as a black screen after signing in.
+vapor_check() {
+  PYTHONPATH=/usr/local/lib/vapor python3 - <<'E'
+import vaporshell
+from ctypes import CDLL
+from gi.repository import NM, Gdk, Gtk, Gtk4LayerShell, Gtk4SessionLock, Polkit, PolkitAgent, Vte
+CDLL("libgtk4-layer-shell.so.0")
+Gtk4LayerShell.get_major_version(), Vte.get_major_version(), NM.utils_version()
+E
+}
+vapor_screens() {
+  local new=1
+  if login_failed; then new=0; else login; fi
+  boot
+  if [ "$new" = 1 ]; then
+    ending "All set. Restart the computer to finish." \
+      "On the new login screen, type your password and Vapor starts. The Desktop button has your other desktops." \
+      "If that screen does not appear within a minute, your old one comes back by itself."
+  else
+    ending "All set. Restart the computer to finish." "Your old login screen stays. Choose Vapor there."
+  fi
 }
 vapor_universe() {
   command -v add-apt-repository >/dev/null || apt_install software-properties-common
@@ -545,7 +581,8 @@ vapor_files() {
   for name in $vapor_units; do sudo install -Dm644 "$from/session/$name" "/usr/local/lib/systemd/user/$name"; done
   sudo install -Dm755 "$from/session/vapor-session" /usr/local/bin/vapor-session
   sudo install -Dm755 "$from/session/vapor-startup" /usr/local/libexec/vapor-startup
-  sudo install -Dm644 "$from/session/vapor.desktop" /usr/share/wayland-sessions/vapor.desktop
+  sudo install -Dm755 "$from/session/vapor-report" /usr/local/bin/vapor-report
+  sudo install -Dm644 -t /usr/share/wayland-sessions "$from/session/vapor.desktop" "$from/session/vapor-safe.desktop"
   sudo install -Dm644 "$from/session/portals.conf" /usr/local/share/xdg-desktop-portal/vapor-portals.conf
   sudo install -Dm644 "$from/session/pam" /etc/pam.d/vapor-lock
   for name in "$from"/session/apps/*.desktop; do sudo install -Dm644 "$name" "/usr/local/share/applications/$(basename "$name")"; done
@@ -555,11 +592,11 @@ vapor_files() {
 }
 vapor_remove() {
   local name
-  for name in $vapor_tools vapor vapor-session; do sudo rm -f "/usr/local/bin/$name"; done
+  for name in $vapor_tools vapor vapor-session vapor-report; do sudo rm -f "/usr/local/bin/$name"; done
   for name in $vapor_units; do sudo rm -f "/usr/local/lib/systemd/user/$name"; done
   for name in Shell Files System; do sudo rm -f "/usr/local/share/applications/org.shadowvapor.$name.desktop"; done
   sudo rm -rf /usr/local/lib/vapor /usr/local/share/fonts/vapor /usr/local/libexec/vapor-startup \
-    /usr/share/wayland-sessions/vapor.desktop /usr/local/share/xdg-desktop-portal/vapor-portals.conf /etc/pam.d/vapor-lock
+    /usr/share/wayland-sessions/vapor.desktop /usr/share/wayland-sessions/vapor-safe.desktop /usr/local/share/xdg-desktop-portal/vapor-portals.conf /etc/pam.d/vapor-lock
   rm -rf "$config/vapor"
 }
 
@@ -635,7 +672,8 @@ for arg in "$@"; do
   case $arg in
     --from-source) source=1 ;;
     -h|--help) usage; exit 0 ;;
-    all|desktop|terminal|login|boot|vapor|update|check|remove) steps+=("$arg") ;;
+    vapor) steps+=(vapor vapor_screens) ;;
+    all|desktop|terminal|login|boot|update|check|remove) steps+=("$arg") ;;
     *) usage >&2; die "Unknown step: $arg" ;;
   esac
 done

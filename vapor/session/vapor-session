@@ -1,5 +1,6 @@
 #!/bin/sh
 # Starts Vapor from the login screen, with the services other apps expect.
+# "vapor-session safe" leaves out the graphics features that drivers get wrong most often.
 export XDG_CURRENT_DESKTOP=vapor XDG_SESSION_DESKTOP=vapor XDG_SESSION_TYPE=wayland
 export QT_QPA_PLATFORM="wayland;xcb" MOZ_ENABLE_WAYLAND=1 ELECTRON_OZONE_PLATFORM_HINT=auto
 # shellcheck source=/dev/null
@@ -8,8 +9,14 @@ mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}"
 log=${XDG_STATE_HOME:-$HOME/.local/state}/vapor.log
 [ -e "$log" ] && mv "$log" "$log.old"
 
-/usr/local/bin/vapor --startup /usr/local/libexec/vapor-startup >"$log" 2>&1
+debug=
+if [ "${1:-}" = safe ]; then
+  export WLR_NO_HARDWARE_CURSORS=1 WLR_SCENE_DISABLE_DIRECT_SCANOUT=1 GSK_RENDERER=cairo
+  debug=--debug
+fi
+# shellcheck disable=SC2086
+/usr/local/bin/vapor $debug --startup /usr/local/libexec/vapor-startup >"$log" 2>&1
 code=$?
 systemctl --user stop vapor-session.target
-systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY VAPOR_SOCKET XDG_CURRENT_DESKTOP
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY VAPOR_SOCKET XDG_CURRENT_DESKTOP GSK_RENDERER
 exit $code
