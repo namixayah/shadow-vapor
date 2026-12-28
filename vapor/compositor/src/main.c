@@ -1,3 +1,4 @@
+#include <execinfo.h>
 #include <getopt.h>
 #include <signal.h>
 #include <stdio.h>
@@ -45,7 +46,13 @@ static struct {
     struct server server;
     struct wlr_security_context_manager_v1 *security;
     struct wl_listener renderer_lost;
+    struct wl_event_source *graphics_timer;
+    int graphics_tries; /* 0 while the graphics work */
 } self;
+
+#define GRAPHICS_TRIES 20
+
+static void handle_renderer_lost(struct wl_listener *listener, void *data);
 
 uint32_t now_ms(void) {
     struct timespec now;
@@ -141,16 +148,15 @@ static int handle_signal(int number, void *data) {
     return 0;
 }
 
-/* The graphics driver restarted, which happens after some suspends. */
-static void handle_renderer_lost(struct wl_listener *listener, void *data) {
-    struct server *server = &self.server;
+static bool restart_graphics(struct server *server) {
     struct wlr_renderer *renderer = wlr_renderer_autocreate(server->backend);
     struct wlr_allocator *allocator =
         renderer ? wlr_allocator_autocreate(server->backend, renderer) : NULL;
     if (!allocator) {
-        wlr_log(WLR_ERROR, "The graphics driver did not come back");
-        wl_display_terminate(server->display);
-        return;
+        if (renderer) {
+            wlr_renderer_destroy(renderer);
+        }
+        return false;
     }
     struct wlr_renderer *old_renderer = server->renderer;
     struct wlr_allocator *old_allocator = server->allocator;
@@ -165,6 +171,53 @@ static void handle_renderer_lost(struct wl_listener *listener, void *data) {
     }
     wlr_allocator_destroy(old_allocator);
     wlr_renderer_destroy(old_renderer);
+    output_schedule_all(server);
+    return true;
+}
+
+static int handle_graphics_timer(void *data) {
+    struct server *server = data;
+    if (restart_graphics(server)) {
+        wlr_log(WLR_INFO, "The graphics driver is back");
+        self.graphics_tries = 0;
+    } else if (++self.graphics_tries < GRAPHICS_TRIES) {
+        wl_event_source_timer_update(self.graphics_timer, 500);
+    } else {
+        wlr_log(WLR_ERROR, "The graphics driver did not come back");
+        wl_display_terminate(server->display);
+    }
+    return 0;
+}
+
+/* The graphics chip restarted, as some do after sleep or when the power changes. The renderer is
+ * still in use by the caller, so it can only be replaced a moment later. */
+static void handle_renderer_lost(struct wl_listener *listener, void *data) {
+    if (self.graphics_tries == 0) {
+        wlr_log(WLR_ERROR, "The graphics driver was reset");
+        self.graphics_tries = 1;
+        wl_event_source_timer_update(self.graphics_timer, 1);
+    }
+}
+
+/* Writes where it went wrong to the log, which vapor-report shows. */
+static void handle_crash(int number) {
+    static const char text[] = "Vapor crashed at:\n";
+    void *frames[48];
+    int count = backtrace(frames, 48);
+    if (write(STDERR_FILENO, text, sizeof(text) - 1) > 0) {
+        backtrace_symbols_fd(frames, count, STDERR_FILENO);
+    }
+    raise(number); /* SA_RESETHAND is set, so this time it ends the program */
+}
+
+static void watch_for_crashes(void) {
+    void *frame[1];
+    backtrace(frame, 1); /* loads what it needs now, because a crash is too late for that */
+    struct sigaction action = {.sa_handler = handle_crash, .sa_flags = (int)SA_RESETHAND};
+    static const int numbers[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL};
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(*numbers); i++) {
+        sigaction(numbers[i], &action, NULL);
+    }
 }
 
 static void create_globals(struct server *server) {
@@ -217,6 +270,7 @@ static bool start(struct server *server) {
         wlr_log(WLR_ERROR, "Could not start the graphics driver");
         return false;
     }
+    self.graphics_timer = wl_event_loop_add_timer(server->loop, handle_graphics_timer, server);
     listen_to(&server->renderer->events.lost, &self.renderer_lost, handle_renderer_lost);
 
     wl_list_init(&server->windows);
@@ -305,6 +359,7 @@ int main(int argc, char *argv[]) {
 
     struct server *server = &self.server;
     wlr_log_init(level, NULL);
+    watch_for_crashes();
     config_load(&server->config);
     if (!start(server)) {
         return 1;

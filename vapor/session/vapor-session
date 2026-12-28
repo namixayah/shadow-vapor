@@ -23,6 +23,8 @@ fi
 # shellcheck disable=SC2086
 /usr/local/bin/vapor $debug --startup /usr/local/libexec/vapor-startup >"$log" 2>&1
 code=$?
+# Kept until the next crash, because signing in again starts a new log.
+[ "$code" -eq 0 ] || cp "$log" "${log%.log}-crash.log"
 systemctl --user stop vapor-session.target
 systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY VAPOR_SOCKET XDG_CURRENT_DESKTOP GSK_RENDERER VAPOR_STILL
 exit $code
