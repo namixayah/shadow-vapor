@@ -5,6 +5,12 @@ export XDG_CURRENT_DESKTOP=vapor XDG_SESSION_DESKTOP=vapor XDG_SESSION_TYPE=wayl
 export QT_QPA_PLATFORM="wayland;xcb" MOZ_ENABLE_WAYLAND=1 ELECTRON_OZONE_PLATFORM_HINT=auto
 # shellcheck source=/dev/null
 [ -r "$HOME/.profile" ] && . "$HOME/.profile"
+# Where apps are listed. Some login screens leave out the ones from Ubuntu's store.
+XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+for dir in /usr/local/share /var/lib/snapd/desktop; do
+  case ":$XDG_DATA_DIRS:" in *":$dir:"* | *":$dir/:"*) ;; *) [ -d "$dir" ] && XDG_DATA_DIRS=$XDG_DATA_DIRS:$dir ;; esac
+done
+export XDG_DATA_DIRS
 mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}"
 log=${XDG_STATE_HOME:-$HOME/.local/state}/vapor.log
 [ -e "$log" ] && mv "$log" "$log.old"

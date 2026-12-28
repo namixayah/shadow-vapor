@@ -126,8 +126,8 @@ class Files(unittest.TestCase):
         os.environ["XDG_DATA_HOME"] = str(self.top / "data")
         self.addCleanup(lambda: os.environ.pop("XDG_DATA_HOME") if old is None else os.environ.update(XDG_DATA_HOME=old))
         (self.a / "notes.txt").write_text("newer")
-        [path] = fileops.find_trashed([self.a / "notes.txt"])
-        _, new = fileops.restore(path)
+        [(path, place)] = fileops.find_trashed([self.a / "notes.txt"])
+        _, new = fileops.restore(path, place)
         self.assertEqual((new.name, new.read_text(), (self.a / "notes.txt").read_text()), ("notes 2.txt", "mine", "newer"))
         self.assertEqual(os.listdir(trash / "info"), [])
 

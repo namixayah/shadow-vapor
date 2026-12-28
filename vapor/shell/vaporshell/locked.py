@@ -94,6 +94,8 @@ class Lock(Gtk.Application):
         window.add_css_class("solid")
         sign_in = SignIn(self._unlock)
         sign_in.place(monitor.get_geometry().width)
+        # A screen that was just plugged in says its size a moment later.
+        monitor.connect("notify::geometry", lambda m, _: sign_in.place(m.get_geometry().width))
         window.set_child(sign_in.widget)
         self._lock.assign_window_to_monitor(window, monitor)
         sign_in.entry.grab_focus()

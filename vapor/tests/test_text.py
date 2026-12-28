@@ -51,6 +51,12 @@ class Search(unittest.TestCase):
         (base / ".hidden").touch()
         self.cwd = str(base)
 
+    def test_settings_pages(self):
+        pages = [Match("Wi-Fi", "setting: network, internet", "settings wi-fi"), Match("Sound", "setting: volume, speakers", "settings sound"),
+                 Match("Sound of music", "file in ~", "xdg-open x")]
+        found = [[m.text for m in suggest(line, self.cwd, KNOWN, pages)] for line in ("settings ", "settings wifi", "settings vol", "settings x")]
+        self.assertEqual(found, [["Wi-Fi", "Sound"], ["Wi-Fi"], ["Sound"], []])
+
     def test_paths_are_quoted(self):
         self.assertEqual([p[0] for p in complete_path("m", self.cwd)], ["Music/", "'my song.txt'"])
         self.assertEqual(complete_path("m", self.cwd, folders_only=True)[0][1], "Music")

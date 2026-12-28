@@ -7,7 +7,7 @@ import subprocess
 
 from gi.repository import Gio, GLib
 
-from . import compositor, system, updates
+from . import compositor, defaults, system, updates
 from .network import (
     EAP,
     EAP192,
@@ -31,6 +31,16 @@ def output_of(*command):
     return done.stdout if done.returncode == 0 else None
 
 
+SIDES = ["left", "right", "above", "below"]
+
+
+def screen_name(output):
+    if output["name"].startswith("eDP"):
+        return "the laptop"
+    model = (output.get("model") or "").strip()
+    return model if model and not model.startswith("0x") else output["name"]
+
+
 class Pages:
     def __init__(self, panel, networks, bluetooth, notices, start, run_line):
         self.panel, self.networks, self.bluetooth = panel, networks, bluetooth
@@ -45,6 +55,7 @@ class Pages:
             ("Bluetooth", "headphones, mice, keyboards", self.bluetooth_devices),
             ("Sound", "volume, speakers, microphone", self.sound),
             ("Screen", "brightness, size, monitors, transparent windows, moving background", self.screen),
+            ("Default apps", "open with, browser, pictures, videos, music, pdf", self.default_apps),
             ("Updates", "update, upgrade, new version, install", self.update),
             ("Power", "sleep, restart, shut down, lock", self.power),
             ("Notices", "notifications you missed", self.notice_list),
@@ -242,7 +253,8 @@ class Pages:
                 self.panel.refresh()
 
             items.append(Item("Brightness", value=percent, change=brighter))
-        for output in json.loads(output_of("wlr-randr", "--json") or "[]"):
+        outputs = json.loads(output_of("wlr-randr", "--json") or "[]")
+        for output in outputs:
             name = output["name"]
             if output["enabled"]:
                 scale = output.get("scale", 1)
@@ -253,8 +265,11 @@ class Pages:
                     system.save_size(name, size)
                     self.panel.refresh()
 
-                items.append(Item(f"Size of things on {name}", value=f"{scale * 100:.0f}%", change=resize))
-        opacity = (compositor.ask("state") or {}).get("opacity", 1)
+                items.append(Item(f"Size of things on {screen_name(output)}", value=f"{scale * 100:.0f}%", change=resize))
+        state = compositor.ask("state") or {}
+        if len(outputs) > 1:
+            items += self._several_screens(outputs, state.get("screens", []))
+        opacity = state.get("opacity", 1)
 
         def fade(step):
             value = round(min(1, max(0.3, opacity - step * 0.05)), 2)
@@ -276,6 +291,70 @@ class Pages:
 
         items.append(Item("Moving background", value="Off" if still else "On", act=move, change=move))
         self.panel.show_list("Screen", items, "", "wlr-randr")
+
+    def _several_screens(self, outputs, used):
+        """Which screen has the bar, where the others stand, and turning them on and off."""
+        names = {output["name"]: screen_name(output) for output in outputs}
+        middle = next((s["name"] for s in used if s["main"]), "")
+        order = [s["name"] for s in used]
+        items = []
+
+        def main(step=1):
+            name = order[(order.index(middle) + step) % len(order)]
+            compositor.ask(f"main {name}")
+            system.save_screens(main=name)
+            self.panel.refresh()
+
+        if len(used) > 1:
+            items.append(Item("Bar and command line on", value=names.get(middle, middle), act=main, change=main))
+        for screen in used:
+            if screen["main"]:
+                continue
+
+            def move(step=1, screen=screen):
+                side = SIDES[(SIDES.index(screen["side"]) + step) % len(SIDES)]
+                compositor.ask(f"place {screen['name']} {side}")
+                system.save_screens(side=(screen["name"], side))
+                self.panel.refresh()
+
+            place = {"left": "Left of it", "right": "Right of it", "above": "Above it", "below": "Below it"}[screen["side"]]
+            items.append(Item(f"Place of {names.get(screen['name'], screen['name'])}", value=place, act=move, change=move))
+        for output in outputs:
+            on = output["enabled"]
+            if on and len(used) < 2:
+                continue  # the last one stays on
+
+            def switch(_step=0, output=output, on=on):
+                output_of("wlr-randr", "--output", output["name"], "--off" if on else "--on")
+                self.panel.refresh()
+
+            items.append(Item(f"Use {names[output['name']]}", value="On" if on else "Off", act=switch, change=switch))
+        return items
+
+    # Default apps
+
+    def default_apps(self):
+        items = []
+        for name, types in defaults.KINDS:
+            app = defaults.chosen(types)
+            items.append(Item(name, value=app.get_display_name() if app else "Nothing yet",
+                              act=lambda n=name, t=types: self.panel.open(lambda: self._choose_app(n, t))))
+        self.panel.show_list("Default apps", items, "", "xdg-mime default")
+
+    def _choose_app(self, name, types):
+        now = defaults.chosen(types)
+
+        def pick(app):
+            try:
+                defaults.choose(app, types)
+            except GLib.Error as error:
+                self.notices.show("That did not work", error.message, urgent=True)
+            self.panel.back()
+
+        apps = defaults.choices(types)
+        items = [Item(app.get_display_name(), value="In use" if now and app.get_id() == now.get_id() else "", act=lambda a=app: pick(a),
+                      style="ember" if now and app.get_id() == now.get_id() else "") for app in apps]
+        self.panel.show_list(f"{name} open with", items, "" if items else "No installed app opens these.")
 
     # Updates
 
@@ -375,7 +454,8 @@ class Pages:
         shortcuts = [
             ("Windows key", "type a command, or go back to the mouse"), ("Alt+Tab", "the window you used last"),
             ("Windows+Tab", "see every window"), ("Windows+1 to 9", "a window by its place"),
-            ("Windows+F", "fill the screen"), ("Windows+Q", "close the window"), ("Windows+Enter", "a new terminal"),
+            ("Windows+Up / Down", "maximize the window, or put it back"), ("Windows+Left / Right", "go to the screen on that side"),
+            ("Windows+Shift+Left / Right", "move the window to that screen"), ("Windows+F", "fill the screen"), ("Windows+Q", "close the window"), ("Windows+Enter", "a new terminal"),
             ("Ctrl+Shift+P", "everything the terminal can do"), ("m", "every key in Files"),
             ("Windows+L", "lock"), ("Windows+Shift+T", "touch on or off"), ("Windows+Shift+O", "solid or see-through apps"), ("Print", "picture of the screen"),
             ("Windows+Shift+E", "log out"),

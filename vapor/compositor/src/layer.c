@@ -49,6 +49,31 @@ void layer_arrange(struct output *output) {
     }
 }
 
+/* The bar and the panels move to the main screen. What belongs to a screen that is gone closes. */
+void layer_screens_changed(struct server *server) {
+    struct output *middle = output_main(server);
+    struct layer_surface *layer, *next;
+    wl_list_for_each_safe(layer, next, &server->layer_surfaces, link) {
+        if (layer->output && !output_in_use(layer->output)) {
+            layer->output = NULL;
+        }
+        if (layer->anywhere && middle && layer->output != middle) {
+            layer->output = middle;
+            layer->surface->output = middle->wlr_output;
+        } else if (!layer->output && !layer->anywhere && !layer->closing) {
+            layer->closing = true;
+            layer->surface->output = NULL;
+            wlr_layer_surface_v1_destroy(layer->surface);
+        }
+    }
+    struct output *output;
+    wl_list_for_each(output, &server->outputs, link) {
+        if (output_in_use(output)) {
+            layer_arrange(output);
+        }
+    }
+}
+
 struct layer_surface *layer_from(struct server *server, struct wlr_surface *surface) {
     struct wlr_layer_surface_v1 *found =
         wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(surface));
@@ -83,10 +108,8 @@ void layer_focus(struct server *server, struct layer_surface *layer) {
         return;
     }
     server->focused_layer = layer;
-    if (layer && server->overview) {
-        server->overview = false;
-        stack_arrange(server);
-    }
+    server->overview = server->overview && !layer;
+    stack_arrange(server);
     stack_focus(server);
     output_schedule_all(server);
 }
@@ -165,8 +188,8 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 static void handle_new_surface(struct wl_listener *listener, void *data) {
     struct server *server = self.server;
     struct wlr_layer_surface_v1 *surface = data;
-    struct output *output =
-        surface->output ? output_from(server, surface->output) : output_main(server);
+    bool asked = surface->output != NULL;
+    struct output *output = asked ? output_from(server, surface->output) : output_main(server);
     if (!output) {
         wlr_layer_surface_v1_destroy(surface);
         return;
@@ -176,6 +199,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data) {
     struct layer_surface *layer = calloc(1, sizeof(*layer));
     layer->server = server;
     layer->output = output;
+    layer->anywhere = !asked;
     layer->surface = surface;
     layer->scene = wlr_scene_layer_surface_v1_create(
         server->layers[scene_layer(surface->pending.layer)], surface);

@@ -10,12 +10,13 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import unicodedata
 from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-from . import fileops
+from . import drives, fileops
 from .bus import tell_desktop
 from .fileops import Stopped, Work, free_space, size_text
 from .search import path_text
@@ -24,6 +25,8 @@ SORTS = ["name", "newest", "size", "kind"]
 CLIPBOARD = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"vapor-files-{os.getuid()}.json")
 SIDE, PREVIEW = 22, 110  # width of the places, and how wide the window must be for the preview
 DOUBLE_CLICK, TICK = 0.45, 200
+PATIENCE, STUCK = 0.3, 5  # seconds until a slow disk is mentioned, and until a freeze is written down
+LOG = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state", "vapor-files.log")
 # A quick click arrives as one event, a slow one as a press and a release.
 LEFT = curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED
 RIGHT = curses.BUTTON3_PRESSED | curses.BUTTON3_CLICKED
@@ -53,6 +56,10 @@ def fit(text, width, right=False):
         text, total = out + ("\u2026" if width > 0 else ""), total + (width > 0)
     space = " " * (width - total)
     return space + text if right else text + space
+
+
+class GaveUp(OSError):
+    """Esc was pressed while a disk did not answer."""
 
 
 class Entry:
@@ -126,6 +133,31 @@ class Job:
             self.error = str(error) or type(error).__name__
 
 
+class Watch:
+    """Writes down where the program is when it does not answer for a while, for vapor-report."""
+
+    def __init__(self, thread):
+        self.alive = time.monotonic()
+        self._thread = thread
+        with contextlib.suppress(OSError):
+            LOG.unlink(missing_ok=True)
+        threading.Thread(target=self._look, daemon=True).start()
+
+    def _look(self):
+        told = None
+        while True:
+            time.sleep(1)
+            alive = self.alive
+            if alive is None or alive == told or time.monotonic() - alive < STUCK:
+                continue
+            told = alive
+            frame = sys._current_frames().get(self._thread)
+            with contextlib.suppress(OSError):
+                LOG.parent.mkdir(parents=True, exist_ok=True)
+                with open(LOG, "a") as log:
+                    log.write(time.strftime("%H:%M:%S no answer\n") + "".join(traceback.format_stack(frame)))
+
+
 class Browser:
     def __init__(self, screen, folder, go_file=None):
         self.screen, self.go_file, self.go_stamp = screen, go_file, None
@@ -133,8 +165,11 @@ class Browser:
         self.panes, self.active = [Pane(folder), Pane(folder)], 0
         self.on_places, self.place_at = False, 0
         self.places, self.buttons, self.job, self.undo = [], [], None, []
+        self.own_places, self.drives, self.drive_thread = [], [], None
         self.note, self.note_bad, self.click = "", False, (0, None)
-        self.preview, self.quit = (None, []), False
+        self.preview, self.previewer, self.quit = (None, []), None, False
+        self.free, self.watch, self.drives_read = None, None, 0
+        curses.raw()  # or Ctrl+S would stop the screen, and Ctrl+Z the program
         curses.set_escdelay(30)
         curses.curs_set(0)
         curses.start_color()
@@ -170,16 +205,47 @@ class Browser:
     def say(self, text, bad=False):
         self.note, self.note_bad = text, bad
 
+    def patiently(self, text, work, *arguments):
+        """Runs what touches the disk in a thread. A drive or server that does not answer can be left with Esc."""
+        box = {}
+
+        def run():
+            try:
+                box["result"] = work(*arguments)
+            except BaseException as error:  # noqa: BLE001 - raised again below, where it belongs
+                box["error"] = error
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(PATIENCE)
+        while thread.is_alive():
+            height, width = self.screen.getmaxyx()
+            self.put(height - 2, 0, fit(f"{text}   Esc gives up", width - 1), EMBER)
+            self.screen.refresh()
+            self.still_here()
+            with contextlib.suppress(curses.error):
+                if self.screen.get_wch() == "\x1b":
+                    raise GaveUp(0, "Given up. The disk did not answer.")
+            thread.join(0)
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
+
+    def still_here(self):
+        """Without this call for a while, where the program hangs is written to the log."""
+        if self.watch:
+            self.watch.alive = time.monotonic()
+
     # Folders
 
     def show(self, folder, keep=None, remember=True):
         """Shows a folder, or the folder of a file. Stays where it is when it cannot be read."""
         pane = self.pane
         folder = Path(os.path.abspath(os.path.expanduser(folder)))
-        if folder.is_file():
-            folder, keep = folder.parent, folder
         try:
-            entries = self._read(folder)
+            if self.patiently(f"Looking for {folder.name}", folder.is_file):
+                folder, keep = folder.parent, folder
+            entries, stamp = self.patiently(f"Reading {folder.name or '/'}", self._read, folder)
         except OSError as error:
             self.say(f"{folder.name or '/'}: {error.strerror}", True)
             return False
@@ -188,18 +254,21 @@ class Browser:
         if pane.special or pane.folder != folder:
             pane.at = pane.top = 0
             pane.marked.clear()
-        pane.folder, pane.special, pane.stamp = folder, None, self._stamp(folder)
+        pane.folder, pane.special, pane.stamp = folder, None, stamp
         pane.fill(entries, self.sort, keep)
         tell_desktop("folder", str(folder))
         return True
 
     def _read(self, folder):
+        """What is in a folder, and when that last changed."""
+        stamp = self._stamp(folder)
+        self.free = free_space(folder)
         out = []
         for entry in os.scandir(folder):
             if self.hidden or not entry.name.startswith("."):
                 with contextlib.suppress(OSError):  # it went away in between
                     out.append(Entry(entry.path))
-        return out
+        return out, stamp
 
     @staticmethod
     def _stamp(folder):
@@ -210,12 +279,21 @@ class Browser:
 
     def show_trash(self):
         pane = self.pane
+
+        def read():
+            entries = []
+            for path, came_from, _when in fileops.trashed():
+                with contextlib.suppress(OSError):
+                    entries.append(Entry(path, came_from, path_text(came_from.parent) if came_from else ""))
+            return entries
+
+        try:
+            entries = self.patiently("Reading the trash", read)
+        except OSError as error:
+            self.say(f"Trash: {error.strerror}", True)
+            return
         if not pane.special:
             pane.back.append(pane.folder)
-        entries = []
-        for path, came_from, _when in fileops.trashed():
-            with contextlib.suppress(OSError):
-                entries.append(Entry(path, came_from, path_text(came_from.parent) if came_from else ""))
         pane.special, pane.at, pane.top = "trash", 0, 0
         pane.marked.clear()
         pane.fill(entries, self.sort)
@@ -231,8 +309,11 @@ class Browser:
                 pane.fill([e for e in pane.entries if os.path.lexists(e.path)], self.sort)
             elif not pane.special and (number == self.active or self.two):
                 try:
-                    pane.stamp = self._stamp(pane.folder)
-                    pane.fill(self._read(pane.folder), self.sort, keep)
+                    entries, pane.stamp = self.patiently(f"Reading {pane.folder.name or '/'}", self._read, pane.folder)
+                    pane.fill(entries, self.sort, keep)
+                except GaveUp as error:
+                    self.say(error.strerror, True)
+                    pane.folder, pane.stamp = Path.home(), None
                 except OSError:
                     # The folder is gone. Its nearest parent is still there.
                     folder = pane.folder
@@ -242,6 +323,7 @@ class Browser:
         self.preview = (None, [])
 
     def read_places(self):
+        """Your folders at once, drives as soon as the system lists them."""
         home = Path.home()
         out = [("Home", home)]
         for kind in ("DESKTOP", "DOCUMENTS", "DOWNLOAD", "MUSIC", "PICTURES", "VIDEOS"):
@@ -250,14 +332,22 @@ class Browser:
                 out.append((Path(folder).name, Path(folder)))
         out += [("Trash", "trash"), ("Whole computer", Path("/"))]
         for uri, name in self._kept():
-            folder = Gio.File.new_for_uri(uri).get_path()
-            if folder and os.path.isdir(folder):
+            if folder := Gio.File.new_for_uri(uri).get_path():
                 out.append((name or Path(folder).name, Path(folder)))
-        for volume in Gio.VolumeMonitor.get().get_volumes():
-            mount = volume.get_mount()
-            where = mount.get_root().get_path() if mount else None
-            out.append((volume.get_name(), Path(where) if where else volume))
-        self.places = out
+        self.own_places = out
+        self.places = out + self.drives
+        self.read_drives()
+
+    def read_drives(self):
+        def read():
+            with contextlib.suppress(OSError, ValueError, KeyError):
+                self.drives = [(name, (device, where)) for name, device, where in drives.drives()]
+                self.places = self.own_places + self.drives
+
+        if not (self.drive_thread and self.drive_thread.is_alive()):
+            self.drives_read = time.monotonic()
+            self.drive_thread = threading.Thread(target=read, daemon=True)
+            self.drive_thread.start()
 
     @staticmethod
     def _kept_file():
@@ -292,14 +382,22 @@ class Browser:
 
     def launch(self, path):
         tell_desktop("clicked", f"xdg-open {path_text(path)}")
-        try:
-            Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(str(path)).get_uri(), None)
-            self.say(f"Opening {clean(path.name)}")
-        except GLib.Error:
-            if self._is_text(path):
-                self.edit()
-            else:
-                self.say("No app opens this kind of file. Press o to choose one.", True)
+        self._begin(["gio", "open", str(path)], path)
+
+    def _begin(self, command, path):
+        """Starts an app on its own, and says so later when that did not work."""
+        self.say(f"Opening {clean(path.name)}")
+
+        def run():
+            try:
+                done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, start_new_session=True, check=False)
+                failed = done.returncode != 0
+            except OSError:
+                failed = True
+            if failed:
+                self.say("No app opens this kind of file. Press o to choose one, or e to edit it as text.", True)
+
+        threading.Thread(target=run, daemon=True).start()
 
     def enter_folder(self):
         if self.on_places:
@@ -347,44 +445,33 @@ class Browser:
         elif isinstance(place, Path):
             if self.show(place):
                 tell_desktop("clicked", f"cd {path_text(place)}")
+        elif place[1]:
+            self.show(place[1])
         else:
-            self.say(f"Opening {name}")
-
-            def mounted(volume, result):
-                try:
-                    volume.mount_finish(result)
-                    self.read_places()
-                    self.show(volume.get_mount().get_root().get_path())
-                    self.say("")
-                except GLib.Error as error:
-                    self.say(error.message, True)
-
-            place.mount(Gio.MountMountFlags.NONE, Gio.MountOperation(), None, mounted)
+            self.start(f"Opening {name}", lambda _work: drives.mount(place[0]), lambda folder: (self.read_drives(), self.show(folder)))
 
     def eject(self):
         name, place = self.places[self.place_at]
-        mount = next((m for m in Gio.VolumeMonitor.get().get_mounts() if isinstance(place, Path) and m.get_root().get_path() == str(place)), None)
-        if not mount:
+        if not isinstance(place, tuple):
             self.say(f"{name} is not a drive that can be taken out.")
             return
+        device, where = place
         for pane in self.panes:
-            if not pane.special and fileops.is_inside(pane.folder, place):
+            if where and not pane.special and fileops.is_inside(pane.folder, where):
                 pane.folder, pane.stamp = Path.home(), None
 
-        def ejected(mount, result):
-            try:
-                mount.eject_with_operation_finish(result) if mount.can_eject() else mount.unmount_with_operation_finish(result)
-                self.say(f"You can take {name} out now.")
-            except GLib.Error as error:
-                self.say(error.message, True)
-            self.read_places()
+        def finished(_result):
+            self.read_drives()
+            self.say(f"You can take {name} out now.")
 
-        start = mount.eject_with_operation if mount.can_eject() else mount.unmount_with_operation
-        start(Gio.MountUnmountFlags.NONE, Gio.MountOperation(), None, ejected)
-        self.refresh()
+        if where:
+            self.start(f"Finishing with {name}", lambda _work: drives.unmount(device), finished)
+        else:
+            finished(None)
 
     def keep_place(self):
         if self.on_places:
+            self.place_at = min(self.place_at, len(self.places) - 1)
             place = self.places[self.place_at][1]
             uri = Gio.File.new_for_path(str(place)).get_uri() if isinstance(place, Path) else ""
             left = [line for line in self._kept() if line[0] != uri]
@@ -536,23 +623,34 @@ class Browser:
             self.say("There is nothing to undo." if not self.job else "Wait until this is finished.")
             return
         what, pairs = self.undo.pop()
-        problems = []
-        for old, new in reversed(pairs):
-            try:
-                if what == "trashed":
-                    for path in fileops.find_trashed([old]):
-                        fileops.restore(path)
-                elif what == "made":
-                    Gio.File.new_for_path(str(new)).trash(None)
-                elif os.path.lexists(old):
-                    problems.append(f"{old.name} is there again")
-                else:
-                    now = Work().move([new], old.parent)[0][1] if new.parent != old.parent else new
-                    fileops.rename(now, old.name)
-            except (OSError, GLib.Error) as error:
-                problems.append(getattr(error, "strerror", None) or str(error))
-        self.refresh(keep=pairs[0][0])
-        self.say(problems[0] if problems else "Undone.", bool(problems))
+
+        def back(work):
+            """Returns what could not be undone."""
+            problems = []
+            steps = pairs[::-1]
+            if what == "trashed":
+                steps = fileops.find_trashed([old for old, _ in pairs])
+            for done, (old, new) in enumerate(steps):
+                work.report(done, len(steps))
+                try:
+                    if what == "trashed":
+                        fileops.restore(old, new)
+                    elif what == "made":
+                        Gio.File.new_for_path(str(new)).trash(None)
+                    elif os.path.lexists(old):
+                        problems.append(f"{old.name} is there again")
+                    else:
+                        now = work.move([new], old.parent)[0][1] if new.parent != old.parent else new
+                        fileops.rename(now, old.name)
+                except (OSError, GLib.Error) as error:
+                    problems.append(getattr(error, "strerror", None) or str(error))
+            return problems
+
+        def finished(problems):
+            self.refresh(keep=pairs[0][0])
+            self.say(problems[0] if problems else "Undone.", bool(problems))
+
+        self.start("Undoing", back, finished)
 
     def rename(self):
         entry = self.pane.current
@@ -605,20 +703,35 @@ class Browser:
             return
         if not entries:
             return
-        gone = []
-        for entry in entries:
-            try:
-                Gio.File.new_for_path(str(entry.path)).trash(None)
-                gone.append((entry.path, entry.path))
-            except GLib.Error as error:
-                self.say(error.message, True)
+        names = self.count([e.path for e in entries])
+
+        def work(job):
+            """Returns what is in the trash now, and the first thing that went wrong."""
+            gone, problem = [], ""
+            for done, entry in enumerate(entries):
+                if job.stopped:
+                    break
+                job.report(done, len(entries))
+                try:
+                    Gio.File.new_for_path(str(entry.path)).trash(None)
+                    gone.append((entry.path, entry.path))
+                except GLib.Error as error:
+                    problem = problem or error.message
+            return gone, problem
+
+        def finished(result):
+            gone, problem = result
+            if gone:
+                tell_desktop("clicked", f"gio trash {path_text(gone[0][0])}" + (" ..." if len(gone) > 1 else ""))
+                self.undo.append(("trashed", gone))
+                self.refresh()
+            if problem:
+                self.say(problem, True)
+            else:
+                self.say(f"{self.count([g[0] for g in gone])} is in the trash. Press u to undo." if gone else "Stopped.")
+
         self.pane.marked.clear()
-        if gone:
-            tell_desktop("clicked", f"gio trash {path_text(gone[0][0])}" + (" ..." if len(gone) > 1 else ""))
-            self.undo.append(("trashed", gone))
-            self.refresh()
-            if len(gone) == len(entries):
-                self.say(f"{self.count([g[0] for g in gone])} is in the trash. Press u to undo.")
+        self.start(f"Moving {names} to the trash", work, finished)
 
     def delete(self):
         entries = self.pane.chosen()
@@ -640,15 +753,27 @@ class Browser:
         self.start(f"Deleting {names}", work, lambda _r: self.say("Deleted."))
 
     def restore(self):
-        entries, back = self.pane.chosen(), None
-        for entry in entries:
-            try:
-                _, back = fileops.restore(entry.path)
-            except OSError as error:
-                self.say(error.strerror, True)
-        self.refresh()
-        if back:
-            self.say(f"{clean(back.name)} is back in {path_text(back.parent)}")
+        entries = self.pane.chosen()
+
+        def work(job):
+            """Returns where the last one went, and what went wrong."""
+            back, problem = None, ""
+            for done, entry in enumerate(entries):
+                job.report(done, len(entries))
+                try:
+                    _, back = fileops.restore(entry.path, entry.came_from)
+                except OSError as error:
+                    problem = error.strerror
+            return back, problem
+
+        def finished(result):
+            back, problem = result
+            self.pane.marked.clear()
+            self.refresh()
+            self.say(problem or f"{clean(back.name)} is back in {path_text(back.parent)}", bool(problem))
+
+        if entries:
+            self.start("Putting back", work, finished)
 
     def pack(self):
         entries = self.pane.chosen()
@@ -665,16 +790,19 @@ class Browser:
         entry = self.pane.current
         if self.on_places or not entry or self.pane.special == "trash":
             return
-        kind = Gio.File.new_for_path(str(entry.path)).query_info("standard::content-type", Gio.FileQueryInfoFlags.NONE, None).get_content_type()
-        apps = Gio.AppInfo.get_all_for_type(kind)
 
-        def launch(app):
-            try:
-                app.launch([Gio.File.new_for_path(str(entry.path))], None)
-            except GLib.Error as error:
-                self.say(error.message, True)
+        def find():
+            kind = Gio.File.new_for_path(str(entry.path)).query_info("standard::content-type", Gio.FileQueryInfoFlags.NONE, None).get_content_type()
+            return Gio.AppInfo.get_all_for_type(kind)
 
-        self.choose(f"Open {entry.name} with", [(a.get_display_name(), "", lambda a=a: launch(a)) for a in apps] + [("nano, in this window", "e", self.edit)])
+        try:
+            apps = self.patiently("Looking for apps", find)
+        except (OSError, GLib.Error):
+            apps = []
+        self.choose(f"Open {entry.name} with", [
+            *((a.get_display_name(), "", lambda a=a: self._begin(["gio", "launch", a.get_filename(), str(entry.path)], entry.path))
+              for a in apps if isinstance(a, Gio.DesktopAppInfo) and a.get_filename()),
+            ("nano, in this window", "e", self.edit)])
 
     def edit(self):
         entry = self.pane.current
@@ -684,6 +812,7 @@ class Browser:
 
     def outside(self, command):
         """Runs a program that needs the whole window."""
+        self.watch.alive = None
         curses.def_prog_mode()
         curses.endwin()
         try:
@@ -692,6 +821,7 @@ class Browser:
             self.say(f"{command[0]}: {error.strerror}", True)
         curses.reset_prog_mode()
         curses.curs_set(0)
+        curses.raw()
         self.screen.clear()
         self.refresh()
 
@@ -699,7 +829,10 @@ class Browser:
         entry = self.pane.current
         if not entry or self.on_places:
             return
-        size = size_text(fileops.size_of(entry.path))
+        try:
+            size = size_text(self.patiently(f"Adding up {entry.name}", fileops.size_of, entry.path))
+        except OSError:
+            size = "not known"
         lines = [("Size", size), ("Changed", time.strftime("%-d %b %Y  %H:%M", time.localtime(entry.changed))),
                  ("In", path_text(entry.came_from.parent if entry.came_from else entry.path.parent)),
                  ("Owner", fileops.owner(entry.path)), ("Permissions", stat.filemode(entry.mode))]
@@ -783,15 +916,34 @@ class Browser:
         if not entry:
             return
         if self.preview[0] != entry.path:
-            self.preview = (entry.path, self.read_preview(entry))
+            self.preview = (entry.path, ["..."])
+            self._read_preview_later(entry)
         self.put(0, x, fit(entry.name, width), DIM)
         for y, line in enumerate(self.preview[1][: self.rows]):
             self.put(y + 2, x, fit(line.expandtabs(4), width), DIM)
 
+    def _read_preview_later(self, entry):
+        """The preview fills itself in, so moving through a list never waits for it."""
+        def read():
+            try:
+                lines = self.read_preview(entry)
+            except Exception as error:  # noqa: BLE001 - a preview is never worth stopping for
+                lines = [str(error)]
+            if self.preview[0] == entry.path:
+                self.preview = (entry.path, lines)
+
+        if self.previewer and self.previewer.is_alive():
+            self.preview = (None, self.preview[1])  # tried again once the last one is done
+            return
+        self.previewer = threading.Thread(target=read, daemon=True)
+        self.previewer.start()
+        self.previewer.join(0.04)
+
     def _is_text(self, path):
         try:
-            if not stat.S_ISREG(os.stat(path).st_mode):
-                return False
+            info = os.stat(path)
+            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                return False  # files of the system itself say 0 bytes, and some never end
             with open(path, "rb") as file:
                 start = file.read(4096)
         except OSError:
@@ -825,7 +977,7 @@ class Browser:
             chosen = pane.chosen() if pane.marked else []
             size = sum(e.size for e in chosen if not e.is_folder)
             text = f"{len(chosen)} marked, {size_text(size)}" if chosen else f"{len(pane.entries)} here"
-            free = None if pane.special else free_space(pane.folder)
+            free = None if pane.special else self.free
             self.put(height - 2, 0, fit(text + (f", {size_text(free)} free" if free is not None else ""), width - 1), DIM)
         if pane.special == "trash":
             keys = [("Enter", "put back", "\n"), ("D", "delete for good", "D"), ("Esc", "back", "\x1b")]
@@ -849,14 +1001,24 @@ class Browser:
 
     def key(self):
         """Waits for a key. Files on the disk and other apps are looked after in between."""
-        while True:
-            try:
-                return self.screen.get_wch()
-            except curses.error:
-                self.tick()
-                return None
-            except KeyboardInterrupt:
-                return "\x03"
+        self.still_here()
+        try:
+            key = self.screen.get_wch()
+        except curses.error:
+            self.tick()
+            return None
+        return self._rest_of_key() if key == "\x1b" else key
+
+    def _rest_of_key(self):
+        """Esc alone, or the start of a key that curses does not know. Its letters must not count as keys."""
+        rest = ""
+        self.screen.timeout(0)
+        with contextlib.suppress(curses.error):
+            rest = self.screen.get_wch()
+            while rest in ("[", "O") or not ("@" <= str(rest)[-1] <= "~"):
+                rest += self.screen.get_wch()
+        self.screen.timeout(TICK)
+        return {"": "\x1b", "[H": curses.KEY_HOME, "[F": curses.KEY_END}.get(rest)
 
     def ask(self, text, value, at=None, complete=None):
         """A line to type in. Returns None after Esc."""
@@ -992,9 +1154,8 @@ class Browser:
 
     def tick(self):
         """What happens while nobody presses a key."""
-        context = GLib.MainContext.default()
-        while context.pending():
-            context.iteration(False)
+        if time.monotonic() - self.drives_read > 5:
+            self.read_drives()
         if self.job and not self.job.thread.is_alive():
             job, self.job = self.job, None
             self.refresh()
@@ -1010,15 +1171,15 @@ class Browser:
         now = time.monotonic()
         if not self.job and now - self.pane.looked > 1:
             self.pane.looked = now
+            if self.previewer and self.previewer.is_alive():
+                return  # the disk is busy
             if any(not p.special and p.stamp != self._stamp(p.folder) for p in self.panes[: 1 + self.two]):
                 self.refresh()
 
     def run(self):
         self.read_places()
         self.go_stamp = self._stamp(self.go_file) if self.go_file else None
-        monitor = Gio.VolumeMonitor.get()
-        for signal in ("volume-added", "volume-removed", "mount-added", "mount-removed"):
-            monitor.connect(signal, lambda *_: self.read_places())
+        self.watch = Watch(threading.get_ident())
         if not self.show(self.pane.folder):
             self.show(Path.home())
         steps = {curses.KEY_DOWN: 1, "j": 1, curses.KEY_UP: -1, curses.KEY_HOME: -(10**9), curses.KEY_END: 10**9}
@@ -1038,7 +1199,7 @@ class Browser:
         if self.job:
             # Lets it take away what is half done.
             self.job.work.stop()
-            self.job.thread.join()
+            self.job.thread.join(10)
 
 
 def main():

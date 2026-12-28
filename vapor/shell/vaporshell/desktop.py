@@ -14,13 +14,14 @@ from . import compositor, look
 from .admin import AdminPrompt
 from .bluetooth import Bluetooth
 from .console import Console
+from .defaults import ShowInFolder
 from .look import label
 from .network import Networks
 from .notices import Notices
 from .pages import Pages
 from .panel import Field, Item, Panel
-from .search import Match, path_text
-from .system import GB, OPACITY, Battery, memory, saved_sizes
+from .search import Match, finds, path_text
+from .system import GB, OPACITY, Battery, memory, saved_screens, saved_sizes
 
 APP_ID = "org.shadowvapor.Desktop"
 SHELL_ID = "org.shadowvapor.Shell"
@@ -73,6 +74,7 @@ class Desktop(Gtk.Application):
         self._build_bar()
         self.console = Console(self, self._things, self.run_line)
         AdminPrompt(self.panel)
+        self._show_in_folder = ShowInFolder(self.open_files)
         monitors = Gdk.Display.get_default().get_monitors()
         monitors.connect("items-changed", lambda *_: self._arrange())
         self._arrange()
@@ -109,8 +111,19 @@ class Desktop(Gtk.Application):
                 if size:
                     start(f"wlr-randr --output {shlex.quote(monitor.get_connector())} --scale {float(size)}")
                 monitor.connect("notify::geometry", lambda *_: self._arrange())
-        if monitors:
-            self.console.place(monitors[0].get_geometry().width)
+        self._place_screens({monitor.get_connector() for monitor in monitors})
+
+    @staticmethod
+    def _place_screens(connected):
+        """Puts screens where they were chosen to be, also when one is plugged in again."""
+        chosen = saved_screens()
+        now = {screen["name"]: screen for screen in (compositor.ask("state") or {}).get("screens", [])}
+        for name in connected & now.keys():
+            if name == chosen.get("main") and not now[name]["main"]:
+                compositor.ask(f"main {name}")
+            side = chosen.get("sides", {}).get(name)
+            if side and side != now[name]["side"]:
+                compositor.ask(f"place {name} {side}")
 
     def _build_bar(self):
         edge = LayerShell.Edge
@@ -118,11 +131,17 @@ class Desktop(Gtk.Application):
         self._place, self._mode = label("Home", "small"), label("", "small", "dim")
         self._note = label("", "small", "ember", hexpand=True)
         self._network = look.button("Offline", lambda: (self.pages.scan(), None), "small", "dim")
+        self._size = look.button("Maximize", lambda: compositor.ask("maximize"), "small", "tide")
+        self._send = look.button("Other screen", lambda: compositor.ask("send"), "small", "tide")
+        self._shut = look.button("Close", lambda: compositor.ask("close"), "small", "tide")
+        for thing in (self._size, self._send, self._shut):
+            thing.set_visible(False)
         self._touch = look.button("Touch on", lambda: compositor.ask("touch toggle"), "small", "dim")
         self._memory, self._battery = label("", "small", "dim"), label("", "small", "dim", visible=False)
         self._clock = look.button("", lambda: self.panel.open(self.pages.notice_list), "small")
         box = look.row(
             self._place, self._mode, self._note,
+            self._size, self._send, self._shut,
             look.button("Windows", lambda: compositor.ask("overview toggle"), "small", "dim"),
             look.button("Settings", lambda: self.panel.open(self.pages.settings), "small", "dim"),
             self._touch, self._network, self._memory, self._battery, self._clock, spacing=22)
@@ -150,6 +169,14 @@ class Desktop(Gtk.Application):
         self._mode.set_text("Mouse off" if state["mode"] == "keys" else "Mouse on")
         self._touch.set_label("Touch on" if state["touch"] else "Touch off")
         self.console.set_open(state["console"])
+        front = next((w for w in state["windows"] if not w["dialog"]), None)
+        self._size.set_visible(front is not None)
+        self._size.set_label("Restore" if front and front["maximized"] else "Maximize")
+        self._send.set_visible(front is not None and len(state["screens"]) > 1)
+        self._shut.set_visible(front is not None)
+        middle = next((s for s in state["screens"] if s["main"]), None)
+        if middle:
+            self.console.place(middle["width"])
 
     def _event(self, name):
         if name == "mouse-is-off":
@@ -159,7 +186,8 @@ class Desktop(Gtk.Application):
     # Searching and running
 
     def _things(self):
-        out = [Match(name, f"setting: {words}", "", action=lambda p=page: self.panel.open(p)) for name, words, page in self.pages.all()]
+        out = [Match("Settings", "every setting", "settings", action=lambda: self.panel.open(self.pages.settings))]
+        out += [Match(name, f"setting: {words}", f"settings {name.lower()}", action=lambda p=page: self.panel.open(p)) for name, words, page in self.pages.all()]
         for window in self.watcher.state["windows"]:
             out.append(Match(window["title"] or window["app"], "open window", "Alt+Tab", action=lambda w=window: compositor.ask(f"activate {w['id']}")))
         out.append(Match("See all windows", "windows", "Windows+Tab", action=lambda: compositor.ask("overview on")))
@@ -223,6 +251,9 @@ class Desktop(Gtk.Application):
     def run_line(self, line):
         """Apps with windows open on their own. Everything else goes to the shell."""
         words = line.split()
+        if words[0] == "settings":
+            self._open_panel(" ".join(words[1:]))
+            return
         if len(words) == 1:
             for app in Gio.AppInfo.get_all():
                 if os.path.basename(app.get_executable() or "") == words[0] and isinstance(app, Gio.DesktopAppInfo) and not app.get_boolean("Terminal"):
@@ -238,8 +269,8 @@ class Desktop(Gtk.Application):
         self._place.set_text("Home" if folder == str(Path.home()) else path_text(folder))
 
     def _open_panel(self, name):
-        pages = {n.lower(): p for n, _, p in self.pages.all()}
-        self.panel.open(pages.get(name.lower(), self.pages.settings))
+        page = next((p for n, words, p in self.pages.all() if name and finds(Match(n, words, ""), name)), self.pages.settings)
+        self.panel.open(page)
 
     # Services
 

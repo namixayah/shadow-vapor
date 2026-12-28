@@ -58,6 +58,7 @@ static struct {
     const struct bind *repeating;
     uint32_t held[MAX_HELD]; /* key codes that a shortcut used up */
     int devices_touch;
+    struct wl_list panel_devices; /* panel_device.link */
 } self;
 
 static void activity(void) {
@@ -84,7 +85,7 @@ static struct wlr_surface *surface_at(double x, double y, double *sx, double *sy
 }
 
 /* Brings what was clicked or tapped to the front. Returns whether the press is used up. */
-static bool press(struct wlr_surface *surface, struct window *window) {
+static bool press(struct wlr_surface *surface, struct window *window, double x, double y) {
     struct server *server = self.server;
     if (server->locked) {
         return false;
@@ -101,6 +102,10 @@ static bool press(struct wlr_surface *surface, struct window *window) {
         return true;
     }
     struct layer_surface *layer = surface ? layer_from(server, surface) : NULL;
+    struct output *output = output_at(server, x, y);
+    if (output && (!layer || layer->surface->current.layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP)) {
+        output_activate(output);
+    }
     if (layer) {
         layer_focus(server, layer);
     }
@@ -249,7 +254,7 @@ static void click(uint32_t time, uint32_t button, enum wl_pointer_button_state s
         struct window *window = NULL;
         struct wlr_surface *surface =
             surface_at(server->cursor->x, server->cursor->y, &sx, &sy, &window);
-        if (press(surface, window)) {
+        if (press(surface, window, server->cursor->x, server->cursor->y)) {
             return;
         }
     }
@@ -364,7 +369,7 @@ static void handle_touch_down(struct wl_listener *listener, void *data) {
                                          &x, &y);
     struct window *window = NULL;
     struct wlr_surface *surface = surface_at(x, y, &sx, &sy, &window);
-    if (!press(surface, window) && surface) {
+    if (!press(surface, window, x, y) && surface) {
         wlr_seat_touch_notify_down(server->seat, surface, event->time_msec, event->touch_id, sx,
                                    sy);
     }
@@ -435,6 +440,42 @@ static void handle_tablet_tip(struct wl_listener *listener, void *data) {
     wlr_seat_pointer_notify_frame(self.server->seat);
 }
 
+/* Super and an arrow: up and down for the size, left and right for the screen. */
+static bool arrow_shortcut(struct server *server, xkb_keysym_t sym, bool send) {
+    struct window *front = stack_front(server);
+    if (sym == XKB_KEY_Up || sym == XKB_KEY_Down) {
+        if (send || !front) {
+            return false;
+        }
+        window_set_maximized(front, sym == XKB_KEY_Up);
+        if (sym == XKB_KEY_Down && front->fullscreen) {
+            window_set_fullscreen(front, false);
+        }
+        return true;
+    }
+    if (sym != XKB_KEY_Left && sym != XKB_KEY_Right) {
+        return false;
+    }
+    struct output *from = output_named(server, server->active_screen);
+    from = from ? from : output_main(server);
+    if (!from) {
+        return true;
+    }
+    /* A screen above or below is reached with the same keys. */
+    bool left = sym == XKB_KEY_Left;
+    struct output *to = output_beside(server, from, left ? SIDE_LEFT : SIDE_RIGHT);
+    to = to ? to : output_beside(server, from, left ? SIDE_ABOVE : SIDE_BELOW);
+    if (to && send && front) {
+        stack_send(front, to);
+    } else if (to) {
+        stack_look_at(server, to);
+        wlr_cursor_warp(server->cursor, NULL, to->full.x + to->full.width / 2.0,
+                        to->full.y + to->full.height / 2.0);
+        input_refresh_pointer(server);
+    }
+    return true;
+}
+
 static bool window_shortcut(struct server *server, uint32_t mods, xkb_keysym_t sym) {
     if (mods == WLR_MODIFIER_ALT || mods == (WLR_MODIFIER_ALT | WLR_MODIFIER_SHIFT)) {
         if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
@@ -443,6 +484,9 @@ static bool window_shortcut(struct server *server, uint32_t mods, xkb_keysym_t s
         }
     }
     if (mods == (WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT)) {
+        if (arrow_shortcut(server, sym, true)) {
+            return true;
+        }
         if (sym == XKB_KEY_t) {
             server->touch_off = !server->touch_off;
             ipc_changed(server);
@@ -460,6 +504,9 @@ static bool window_shortcut(struct server *server, uint32_t mods, xkb_keysym_t s
     }
     if (mods != WLR_MODIFIER_LOGO) {
         return false;
+    }
+    if (arrow_shortcut(server, sym, false)) {
+        return true;
     }
     if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
         int index = (int)(sym - XKB_KEY_1);
@@ -680,17 +727,35 @@ static void set_up_libinput(struct wlr_input_device *device) {
     }
 }
 
-/* The touchscreen and pen belong to the laptop's own screen. */
-static void map_to_panel(struct wlr_input_device *device) {
-    struct output *output;
-    wl_list_for_each(output, &self.server->outputs, link) {
-        if (output->wlr_output->name[0] == 'e' || output == output_main(self.server)) {
-            wlr_cursor_map_input_to_output(self.server->cursor, device, output->wlr_output);
-        }
-        if (output->wlr_output->name[0] == 'e') { /* eDP */
-            return;
-        }
+struct panel_device {
+    struct wl_list link;
+    struct wlr_input_device *device;
+    struct wl_listener destroy;
+};
+
+/* The touchscreen and pen belong to the laptop's own screen, wherever the bar is. */
+void input_map_panel(struct server *server) {
+    struct output *panel = output_panel(server);
+    const struct panel_device *item;
+    wl_list_for_each(item, &self.panel_devices, link) {
+        wlr_cursor_map_input_to_output(server->cursor, item->device,
+                                       panel ? panel->wlr_output : NULL);
     }
+}
+
+static void handle_panel_device_destroy(struct wl_listener *listener, void *data) {
+    struct panel_device *item = wl_container_of(listener, item, destroy);
+    wl_list_remove(&item->link);
+    wl_list_remove(&item->destroy.link);
+    free(item);
+}
+
+static void map_to_panel(struct wlr_input_device *device) {
+    struct panel_device *item = calloc(1, sizeof(*item));
+    item->device = device;
+    wl_list_insert(&self.panel_devices, &item->link);
+    listen_to(&device->events.destroy, &item->destroy, handle_panel_device_destroy);
+    input_map_panel(self.server);
 }
 
 static void add_device(struct wlr_input_device *device) {
@@ -832,6 +897,7 @@ static void handle_new_inhibitor(struct wl_listener *listener, void *data) {
 void input_init(struct server *server) {
     self.server = server;
     wl_list_init(&server->keyboards);
+    wl_list_init(&self.panel_devices);
     struct wl_display *display = server->display;
     server->seat = wlr_seat_create(display, "seat0");
     server->cursor = wlr_cursor_create();

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opens Vapor's settings, or one page of them: settings wifi
+exec gdbus call --session --dest org.shadowvapor.Desktop --object-path /org/shadowvapor/Desktop \
+  --method org.freedesktop.Application.ActivateAction panel "[<'$(printf %s "$*" | tr -cd "a-zA-Z0-9 -")'>]" '{}' >/dev/null
