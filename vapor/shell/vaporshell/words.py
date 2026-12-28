@@ -8,6 +8,7 @@ from functools import lru_cache
 COMMANDS = {
     "pwd": ("print where you are", "pwd", {}, []),
     "ls": ("list what is in a folder", "ls -l", {"l": "with details", "a": "hidden files too", "h": "sizes easy to read", "t": "newest first", "r": "backwards"}, ["the folder to look in"]),
+    "settings": ("open the settings", "", {}, ["the page to open"]),
     "cd": ("change folder", "cd Documents", {}, ["the folder to go to"]),
     "cat": ("show what is in a file", "cat notes.txt", {"n": "number the lines"}, ["the file to read", "and this one"]),
     "less": ("read a long file, q to leave", "less notes.txt", {}, ["the file to read"]),

@@ -28,6 +28,11 @@ Restart, type your password, and Vapor starts. The Desktop button on the login s
 - Apps are see-through, and the city behind them moves. Change both in Settings, Screen.
   `Windows+Shift+O` makes apps solid, and see-through again.
 - Press the Windows key to type a command or search. Each word is explained as you type.
+- **Maximize** with Windows+Up or the button in the top bar. Windows+Down puts the window back.
+- **Two screens:** each has its own windows. Windows+Left and Right go to the other one, with Shift they take the
+  window along. Settings, Screen chooses their places and which one has the bar.
+- Type `settings`, or a page such as `settings wifi`, on the command line or in a terminal.
+- Settings, Default apps chooses what opens pictures, videos, web pages and the rest.
 - The mouse is off while you type and in the terminal. Touch still works.
 - **Terminal:** tabs, splits, find, links and text size. Ctrl+Shift+P lists everything.
 - **Files:** a text file manager for the keyboard that also takes clicks and touch. It copies, moves,

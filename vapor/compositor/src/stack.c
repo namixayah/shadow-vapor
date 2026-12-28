@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -24,7 +25,7 @@ static const double depth_scale[] = {1, 0.4, 0.26, 0.17, 0.11, 0.08};
 static const double depth_alpha[] = {1, 1, 0.75, 0.5, 0.35, 0.25};
 #define DEPTHS ((int)(sizeof(depth_scale) / sizeof(*depth_scale)))
 
-static struct window *root_of(struct window *window) {
+struct window *stack_root(struct window *window) {
     while (window->parent) {
         window = window->parent;
     }
@@ -36,7 +37,7 @@ struct window *stack_front(struct server *server) {
         return NULL;
     }
     struct window *top = wl_container_of(server->windows.next, top, link);
-    return root_of(top);
+    return stack_root(top);
 }
 
 struct window *stack_find(struct server *server, uint32_t id) {
@@ -49,15 +50,24 @@ struct window *stack_find(struct server *server, uint32_t id) {
     return NULL;
 }
 
+struct output *stack_screen(struct window *window) {
+    struct output *output = output_named(window->server, stack_root(window)->screen);
+    return output ? output : output_main(window->server);
+}
+
+/* The window in front on one screen. Each screen has its own street. */
+static struct window *front_on(struct server *server, const struct output *output) {
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) {
+        if (stack_screen(window) == output) {
+            return stack_root(window);
+        }
+    }
+    return NULL;
+}
+
 /* The space for the front window. The street that older windows sink into is on its left. */
-struct wlr_box stack_front_box(struct server *server, bool fullscreen) {
-    struct output *output = output_main(server);
-    if (!output) {
-        return (struct wlr_box){.width = 960, .height = 600};
-    }
-    if (fullscreen) {
-        return output->full;
-    }
+static struct wlr_box front_box(const struct output *output) {
     struct wlr_box room = output->usable;
     int street = room.width < 1000 ? 0 : (int)(room.width * 0.3);
     return (struct wlr_box){
@@ -66,6 +76,16 @@ struct wlr_box stack_front_box(struct server *server, bool fullscreen) {
         .width = room.width - street - 32,
         .height = room.height - 24,
     };
+}
+
+struct wlr_box stack_box(struct window *window) {
+    const struct output *output = stack_screen(window);
+    if (!output) {
+        return (struct wlr_box){.width = 960, .height = 600};
+    }
+    return window->fullscreen  ? output->full
+           : window->maximized ? output->usable
+                               : front_box(output);
 }
 
 static void destroy_piece(struct wl_listener *listener, void *data) {
@@ -235,7 +255,8 @@ static void show_live(struct window *window) {
 }
 
 static bool is_live(struct window *window) {
-    return !window->server->overview && root_of(window) == stack_front(window->server);
+    return !window->server->overview &&
+           stack_root(window) == front_on(window->server, stack_screen(window));
 }
 
 static bool same_pose(struct pose a, struct pose b) {
@@ -311,8 +332,9 @@ int stack_refresh_ghosts(void *data) {
     return 0;
 }
 
-static struct pose overview_pose(struct server *server, struct wlr_box box, int index, int count) {
-    struct wlr_box room = output_main(server)->usable;
+static struct pose overview_pose(const struct output *output, struct wlr_box box, int index,
+                                 int count) {
+    struct wlr_box room = output->usable;
     int columns = count <= 2 ? (count < 1 ? 1 : count) : count <= 4 ? 2 : 3;
     int rows = (count + columns - 1) / columns;
     int column = index % columns;
@@ -329,9 +351,9 @@ static struct pose overview_pose(struct server *server, struct wlr_box box, int 
 }
 
 /* Older windows sink down the street: each one smaller, higher and fainter than the last. */
-static struct pose distant_pose(struct server *server, struct wlr_box box, int depth) {
-    struct wlr_box room = output_main(server)->usable;
-    struct wlr_box front = stack_front_box(server, false);
+static struct pose distant_pose(const struct output *output, struct wlr_box box, int depth) {
+    struct wlr_box room = output->usable;
+    struct wlr_box front = front_box(output);
     int d = depth < DEPTHS ? depth : DEPTHS - 1;
     double total = 0;
     for (int i = 1; i < DEPTHS; i++) {
@@ -343,7 +365,8 @@ static struct pose distant_pose(struct server *server, struct wlr_box box, int d
     for (int i = 1; i <= d; i++) {
         y -= depth_scale[i] * fit * front.height + 9;
     }
-    double scale = depth_scale[d] * fit * fmin(1, front.height / (double)box.height);
+    double shrink = fmin(front.height / (double)box.height, front.width / (double)box.width);
+    double scale = depth_scale[d] * fit * fmin(1, shrink);
     return (struct pose){
         .x = room.x + fmax(8, street / 2 - box.width * scale / 2),
         .y = y,
@@ -352,36 +375,49 @@ static struct pose distant_pose(struct server *server, struct wlr_box box, int d
     };
 }
 
-void stack_arrange(struct server *server) {
-    if (!output_main(server)) {
-        return;
-    }
-    struct window *front = stack_front(server);
+static void arrange_on(struct server *server, struct output *output) {
+    const struct window *front = front_on(server, output);
     struct window *window;
     int count = 0;
-    wl_list_for_each(window, &server->windows, link) { count += window->parent ? 0 : 1; }
-
+    wl_list_for_each(window, &server->windows, link) {
+        count += !window->parent && stack_screen(window) == output;
+    }
     int depth = 0;
     wl_list_for_each(window, &server->windows, link) {
-        if (window->parent) {
+        if (window->parent || stack_screen(window) != output) {
             continue;
         }
-        window_configure(window, stack_front_box(server, window->fullscreen));
+        window_configure(window, stack_box(window));
         struct pose pose = {window->box.x, window->box.y, 1, 1};
         if (server->overview) {
-            pose = overview_pose(server, window->box, depth, count);
+            pose = overview_pose(output, window->box, depth, count);
         } else if (window != front) {
-            pose = distant_pose(server, window->box, depth);
+            pose = distant_pose(output, window->box, depth);
+            /* A maximized window covers the street, and would show it through its text. */
+            pose.alpha = front->maximized ? 0 : pose.alpha;
         }
         depth++;
         move_to(window, pose);
     }
+}
 
+void stack_arrange(struct server *server) {
+    if (!output_main(server)) {
+        return;
+    }
+    struct output *output;
+    wl_list_for_each(output, &server->outputs, link) {
+        if (output_in_use(output)) {
+            arrange_on(server, output);
+        }
+    }
+
+    struct window *window;
     wl_list_for_each(window, &server->windows, link) {
         if (!window->parent) {
             continue;
         }
-        struct wlr_box over = root_of(window)->box;
+        struct wlr_box over = stack_root(window)->box;
         struct wlr_box size = window_geometry(window);
         struct wlr_box box = {over.x + (over.width - size.width) / 2,
                               over.y + (over.height - size.height) / 2, size.width, size.height};
@@ -396,11 +432,11 @@ void stack_arrange(struct server *server) {
         }
     }
 
-    struct wlr_scene_tree *layer =
-        server->layers[front && front->fullscreen && !server->overview ? LAYER_FULLSCREEN
-                                                                       : LAYER_WINDOWS];
+    /* A fullscreen window covers the bar, but not a line that is being typed. */
+    bool may_cover = !server->overview && !server->focused_layer;
     wl_list_for_each_reverse(window, &server->windows, link) {
-        struct wlr_scene_tree *home = is_live(window) ? layer : server->layers[LAYER_WINDOWS];
+        bool covers = may_cover && is_live(window) && stack_root(window)->fullscreen;
+        struct wlr_scene_tree *home = server->layers[covers ? LAYER_FULLSCREEN : LAYER_WINDOWS];
         wlr_scene_node_reparent(&window->live->node, home);
         wlr_scene_node_raise_to_top(&window->live->node);
         if (window->ghost) {
@@ -433,12 +469,12 @@ void stack_focus(struct server *server) {
 
 static void to_front(struct window *window) {
     struct server *server = window->server;
-    struct window *root = root_of(window);
+    struct window *root = stack_root(window);
     struct wl_list family;
     wl_list_init(&family);
     struct window *other, *next;
     wl_list_for_each_safe(other, next, &server->windows, link) {
-        if (root_of(other) == root) {
+        if (stack_root(other) == root) {
             wl_list_remove(&other->link);
             wl_list_insert(family.prev, &other->link);
         }
@@ -453,6 +489,10 @@ static void to_front(struct window *window) {
 void stack_raise(struct window *window) {
     struct server *server = window->server;
     to_front(window);
+    struct output *output = stack_screen(window);
+    if (output) {
+        output_activate(output);
+    }
     server->overview = false;
     if (!layer_holds_keys(server)) {
         server->focused_layer = NULL;
@@ -463,7 +503,7 @@ void stack_raise(struct window *window) {
 
 void stack_add(struct window *window) {
     struct server *server = window->server;
-    struct wlr_box box = stack_front_box(server, window->fullscreen);
+    struct wlr_box box = stack_box(stack_root(window));
     window->now = (struct pose){box.x - box.width * 0.04, box.y - box.height * 0.04, 1.08, 0};
     window->to = (struct pose){0};
     wl_list_insert(&server->windows, &window->link);
@@ -486,6 +526,21 @@ void stack_remove(struct window *window) {
     window->moving = false;
     stack_arrange(server);
     stack_focus(server);
+}
+
+void stack_send(struct window *window, struct output *output) {
+    window = stack_root(window);
+    snprintf(window->screen, sizeof(window->screen), "%s", output->wlr_output->name);
+    stack_raise(window);
+}
+
+/* Moves the keyboard to another screen. New windows open there from now on. */
+void stack_look_at(struct server *server, struct output *output) {
+    struct window *front = front_on(server, output);
+    if (front) {
+        stack_raise(front);
+    }
+    output_activate(output);
 }
 
 /* Forwards is the window used last, backwards the one that has waited longest. */

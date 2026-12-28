@@ -3,5 +3,6 @@ Type=Application
 Name=Shell
 Comment=A terminal
 Exec=vapor-term
+X-TerminalArgExec=-e
 Categories=System;TerminalEmulator;
 OnlyShowIn=vapor;

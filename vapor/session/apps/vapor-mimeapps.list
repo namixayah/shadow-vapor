@@ -1,0 +1,41 @@
+# What opens what in Vapor. The first app that is installed is used.
+# Your own choices, from Settings > Default apps, are in ~/.config/mimeapps.list and win.
+[Default Applications]
+x-scheme-handler/https=firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+x-scheme-handler/http=firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+text/html=firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+application/xhtml+xml=firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+x-scheme-handler/mailto=thunderbird_thunderbird.desktop;thunderbird.desktop;net.thunderbird.Thunderbird.desktop;org.gnome.Geary.desktop;
+image/png=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/jpeg=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/gif=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/webp=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/svg+xml=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/avif=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/heic=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/tiff=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+image/bmp=org.gnome.Loupe.desktop;org.gnome.eog.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+video/mp4=org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;vlc_vlc.desktop;mpv.desktop;
+video/x-matroska=org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;vlc_vlc.desktop;mpv.desktop;
+video/webm=org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;vlc_vlc.desktop;mpv.desktop;
+video/quicktime=org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;vlc_vlc.desktop;mpv.desktop;
+video/x-msvideo=org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;vlc_vlc.desktop;mpv.desktop;
+video/mpeg=org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;vlc_vlc.desktop;mpv.desktop;
+audio/mpeg=org.gnome.Decibels.desktop;org.gnome.Rhythmbox3.desktop;org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;mpv.desktop;
+audio/flac=org.gnome.Decibels.desktop;org.gnome.Rhythmbox3.desktop;org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;mpv.desktop;
+audio/ogg=org.gnome.Decibels.desktop;org.gnome.Rhythmbox3.desktop;org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;mpv.desktop;
+audio/x-vorbis+ogg=org.gnome.Decibels.desktop;org.gnome.Rhythmbox3.desktop;org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;mpv.desktop;
+audio/x-opus+ogg=org.gnome.Decibels.desktop;org.gnome.Rhythmbox3.desktop;org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;mpv.desktop;
+audio/mp4=org.gnome.Decibels.desktop;org.gnome.Rhythmbox3.desktop;org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;mpv.desktop;
+audio/x-wav=org.gnome.Decibels.desktop;org.gnome.Rhythmbox3.desktop;org.gnome.Showtime.desktop;org.gnome.Totem.desktop;vlc.desktop;mpv.desktop;
+application/pdf=org.gnome.Papers.desktop;org.gnome.Evince.desktop;firefox_firefox.desktop;firefox.desktop;org.mozilla.firefox.desktop;google-chrome.desktop;chromium_chromium.desktop;org.gnome.Epiphany.desktop;
+text/plain=org.gnome.TextEditor.desktop;org.gnome.gedit.desktop;
+text/markdown=org.gnome.TextEditor.desktop;org.gnome.gedit.desktop;
+application/json=org.gnome.TextEditor.desktop;org.gnome.gedit.desktop;
+application/x-shellscript=org.gnome.TextEditor.desktop;org.gnome.gedit.desktop;
+application/zip=org.gnome.FileRoller.desktop;
+application/x-compressed-tar=org.gnome.FileRoller.desktop;
+application/x-xz-compressed-tar=org.gnome.FileRoller.desktop;
+application/x-7z-compressed=org.gnome.FileRoller.desktop;
+application/x-tar=org.gnome.FileRoller.desktop;
+inode/directory=org.shadowvapor.Files.desktop;

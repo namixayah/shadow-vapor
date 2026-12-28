@@ -90,7 +90,7 @@ class Work:
     """One long job. `progress(done, total)` is called often, and `stop()` ends it from another thread."""
 
     def __init__(self, progress=lambda done, total: None):
-        self._progress = progress
+        self.report = progress
         self.stopped = False
         self._done = self._total = 0
 
@@ -101,7 +101,7 @@ class Work:
         if self.stopped:
             raise Stopped
         self._done += size
-        self._progress(self._done, self._total)
+        self.report(self._done, self._total)
 
     # Copying and moving
 
@@ -279,18 +279,17 @@ def trashed():
 
 
 def find_trashed(paths):
-    """The newest thing in the trash for each of these old places."""
+    """The newest thing in the trash for each of these old places, as (path in the trash, old place)."""
     wanted, found = {str(p) for p in paths}, {}
     for path, came_from, when in trashed():
         old = str(came_from)
         if old in wanted and when >= found.get(old, ("", ""))[1]:
             found[old] = (path, when)
-    return [path for path, _ in found.values()]
+    return [(path, Path(old)) for old, (path, _) in found.items()]
 
 
-def restore(path):
+def restore(path, came_from):
     """Puts something from the trash back where it was. Returns the pair of paths."""
-    came_from = next((old for p, old, _ in trashed() if p == Path(path)), None)
     if not came_from:
         raise OSError(0, f"Nobody knows where {Path(path).name} was. Move it out by hand.")
     came_from.parent.mkdir(parents=True, exist_ok=True)

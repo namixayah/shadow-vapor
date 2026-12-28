@@ -41,6 +41,9 @@ void lock_resize(struct server *server) {
             }
             continue;
         }
+        if (!output_in_use(output)) {
+            continue;
+        }
         if (!output->lock_cover) {
             output->lock_cover = wlr_scene_rect_create(server->layers[LAYER_LOCK], 0, 0, black);
             wlr_scene_node_lower_to_bottom(&output->lock_cover->node);

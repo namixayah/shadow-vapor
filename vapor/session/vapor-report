@@ -27,6 +27,8 @@ for log in "$state/vapor.log.old" "$state/vapor.log"; do
   if [ "$(wc -l <"$log")" -gt 110 ]; then head -n 60 "$log"; echo ...; tail -n 50 "$log"; else cat "$log"; fi
 done
 
+if [ -s "$state/vapor-files.log" ]; then part "Where Files was stuck"; tail -n 60 "$state/vapor-files.log"; fi
+
 part "Vapor's bar and background"
 journalctl --user -u 'vapor-*' -n 40 --no-pager -o cat 2>/dev/null
 

@@ -75,6 +75,8 @@ struct server {
 
     struct config config;
     struct wl_list outputs;   /* output.link */
+    char main_screen[32];     /* the chosen one for the bar and the command line, or empty */
+    char active_screen[32];   /* where new windows open */
     struct wl_list windows;   /* window.link, front window first */
     struct wl_list keyboards; /* keyboard.link */
     struct wl_list layer_surfaces;
@@ -91,6 +93,8 @@ struct server {
     double swipe_dx, swipe_dy;
 };
 
+enum side { SIDE_RIGHT, SIDE_LEFT, SIDE_ABOVE, SIDE_BELOW };
+
 struct output {
     struct wl_list link;
     struct server *server;
@@ -99,6 +103,7 @@ struct output {
     struct wlr_box full, usable;
     struct wlr_scene_rect *lock_cover;
     struct wl_listener frame, request_state, destroy;
+    enum side side; /* of the main screen */
     bool drawn;
 };
 
@@ -109,24 +114,28 @@ struct window {
     struct wlr_xdg_toplevel *xdg; /* one of these two is set */
     struct wlr_xwayland_surface *x11;
     struct window *parent;
+    char screen[32]; /* where it belongs. It waits on the main screen while that one is gone. */
     struct wlr_scene_tree *live;  /* the real window */
     struct wlr_scene_tree *ghost; /* a scaled copy, while it is moving or in the distance */
     struct wlr_foreign_toplevel_handle_v1 *foreign;
     struct wlr_box box;
     struct pose from, to, now;
     uint32_t moved_at;
-    bool mapped, fullscreen, moving, dirty;
+    bool mapped, fullscreen, maximized, moving, dirty;
 
     struct wl_listener map, unmap, commit, destroy;
-    struct wl_listener new_popup, request_fullscreen, set_title, set_app_id, set_parent;
+    struct wl_listener new_popup, request_fullscreen, request_maximize, set_title, set_app_id,
+        set_parent;
     struct wl_listener associate, dissociate, request_configure, request_activate;
-    struct wl_listener foreign_activate, foreign_close;
+    struct wl_listener foreign_activate, foreign_close, foreign_maximize, foreign_fullscreen;
 };
 
 struct layer_surface {
     struct wl_list link;
     struct server *server;
     struct output *output;
+    bool closing;
+    bool anywhere; /* it asked for no screen, so it goes where the main screen is */
     struct wlr_layer_surface_v1 *surface;
     struct wlr_scene_layer_surface_v1 *scene;
     struct wl_listener map, unmap, commit, new_popup, destroy;
@@ -141,7 +150,14 @@ bool config_is_typing_app(const struct config *config, const char *app_id);
 /* output.c */
 void output_init(struct server *server);
 struct output *output_main(struct server *server);
+struct output *output_panel(struct server *server);
 struct output *output_from(struct server *server, struct wlr_output *wlr_output);
+bool output_in_use(const struct output *output);
+struct output *output_named(struct server *server, const char *name);
+struct output *output_at(struct server *server, double x, double y);
+struct output *output_beside(struct server *server, struct output *from, enum side side);
+void output_activate(struct output *output);
+bool output_set_main(struct server *server, const char *name);
 void output_schedule_all(struct server *server);
 
 /* input.c */
@@ -149,6 +165,7 @@ void input_init(struct server *server);
 void input_focus_surface(struct server *server, struct wlr_surface *surface);
 void input_update_mode(struct server *server);
 void input_refresh_pointer(struct server *server);
+void input_map_panel(struct server *server);
 
 /* ime.c */
 void ime_init(struct server *server);
@@ -164,6 +181,7 @@ const char *window_app_id(const struct window *window);
 struct wlr_box window_geometry(const struct window *window);
 void window_configure(struct window *window, struct wlr_box box);
 void window_set_fullscreen(struct window *window, bool fullscreen);
+void window_set_maximized(struct window *window, bool maximized);
 void window_set_active(struct window *window, bool active);
 void window_close(struct window *window);
 void popup_create(struct server *server, struct wlr_xdg_popup *popup,
@@ -172,7 +190,11 @@ void popup_create(struct server *server, struct wlr_xdg_popup *popup,
 /* stack.c */
 struct window *stack_front(struct server *server);
 struct window *stack_find(struct server *server, uint32_t id);
-struct wlr_box stack_front_box(struct server *server, bool fullscreen);
+struct window *stack_root(struct window *window);
+struct output *stack_screen(struct window *window);
+struct wlr_box stack_box(struct window *window);
+void stack_send(struct window *window, struct output *output);
+void stack_look_at(struct server *server, struct output *output);
 void stack_add(struct window *window);
 void stack_remove(struct window *window);
 void stack_raise(struct window *window);
@@ -188,6 +210,7 @@ int stack_refresh_ghosts(void *data);
 /* layer.c */
 void layer_init(struct server *server);
 void layer_arrange(struct output *output);
+void layer_screens_changed(struct server *server);
 void layer_focus(struct server *server, struct layer_surface *layer);
 bool layer_holds_keys(const struct server *server);
 void layer_toggle_console(struct server *server);

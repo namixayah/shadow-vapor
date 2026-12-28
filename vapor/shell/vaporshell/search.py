@@ -76,6 +76,16 @@ def is_command_line(line, known):
     return first in known or "/" in first or "=" in first or first in COMMANDS
 
 
+def finds(page, text):
+    """Whether a settings page is meant by "wifi", "Wi-Fi" or a word such as "volume"."""
+    wanted = _letters(text)
+    return _letters(page.text).startswith(wanted) or any(_letters(w).startswith(wanted) for w in page.kind.split(": ", 1)[-1].split(","))
+
+
+def _letters(text):
+    return "".join(c for c in text.lower() if c.isalnum())
+
+
 def suggest(line, cwd, known, things):
     """The best matches for a line. `things` are apps, windows, files and settings to search."""
     text = line.strip()
@@ -83,12 +93,15 @@ def suggest(line, cwd, known, things):
         return []
     words = split(line)
     ends_open = line[-1].isspace()
-    if len(words) > 1 or (ends_open and words[0] in known):
+    if len(words) > 1 or (ends_open and (words[0] in known or words[0] == "settings")):
         word = "" if ends_open else words[-1]
         if word.startswith("-"):
             flags = COMMANDS.get(words[0], ("", "", {}, []))[2]
             return [Match(f"-{f}", meaning, "", line + f) for f, meaning in flags.items() if word == "-"][:LIMIT]
         before = line[: len(line) - len(word)]
+        if words[0] == "settings":
+            pages = [t for t in things if t.command.startswith("settings ")]
+            return [Match(t.text, t.kind, t.command, t.command, t.action) for t in pages if finds(t, line.strip()[8:])][:LIMIT]
         paths = complete_path(word, cwd, folders_only=words[0] == "cd")
         return [Match(name, "folder" if folder else "file", "", before + quoted)
                 for quoted, name, folder in paths[:LIMIT]]

@@ -1,6 +1,7 @@
 """What the desktop's own apps share, and the System window."""
 
 import os
+import shlex
 import signal
 import sys
 
@@ -27,7 +28,11 @@ class App(Gtk.Application):
         self.add_action(action)
 
     def do_command_line(self, command):
-        words = [w for w in command.get_arguments()[1:] if w != "--run"]
+        words = command.get_arguments()[1:]
+        if words[:1] == ["-e"]:  # how terminals are asked to run a program
+            self.handle(shlex.join(words[1:]))
+            return 0
+        words = words[1:] if words[:1] == ["--run"] else words
         self.handle(self.read(words[0], command) if words else "")
         return 0
 

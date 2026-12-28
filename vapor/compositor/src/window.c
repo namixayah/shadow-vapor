@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
@@ -103,6 +104,19 @@ static struct window *find_parent(struct window *window) {
     return NULL;
 }
 
+/* Without an output it opens on the screen that was used last. */
+static void choose_screen(struct window *window, struct output *output) {
+    if (!output) {
+        output = output_named(window->server, window->server->active_screen);
+    }
+    if (!output) {
+        output = output_main(window->server);
+    }
+    if (output) {
+        snprintf(window->screen, sizeof(window->screen), "%s", output->wlr_output->name);
+    }
+}
+
 static void handle_foreign_activate(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, foreign_activate);
     stack_raise(window);
@@ -111,6 +125,22 @@ static void handle_foreign_activate(struct wl_listener *listener, void *data) {
 static void handle_foreign_close(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, foreign_close);
     window_close(window);
+}
+
+static void handle_foreign_maximize(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, foreign_maximize);
+    const struct wlr_foreign_toplevel_handle_v1_maximized_event *event = data;
+    window_set_maximized(window, event->maximized);
+}
+
+static void handle_foreign_fullscreen(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, foreign_fullscreen);
+    const struct wlr_foreign_toplevel_handle_v1_fullscreen_event *event = data;
+    struct output *output = event->output ? output_from(window->server, event->output) : NULL;
+    if (output) {
+        choose_screen(window, output);
+    }
+    window_set_fullscreen(window, event->fullscreen);
 }
 
 static void handle_map(struct wl_listener *listener, void *data) {
@@ -123,6 +153,10 @@ static void handle_map(struct wl_listener *listener, void *data) {
     } else {
         wlr_scene_subsurface_tree_create(window->live, window->x11->surface);
         window->fullscreen = window->x11->fullscreen;
+        window->maximized = window->x11->maximized_horz && window->x11->maximized_vert;
+    }
+    if (!window->screen[0]) {
+        choose_screen(window, NULL);
     }
     window->mapped = true;
     window->parent = find_parent(window);
@@ -132,6 +166,10 @@ static void handle_map(struct wl_listener *listener, void *data) {
     listen_to(&window->foreign->events.request_activate, &window->foreign_activate,
               handle_foreign_activate);
     listen_to(&window->foreign->events.request_close, &window->foreign_close, handle_foreign_close);
+    listen_to(&window->foreign->events.request_maximize, &window->foreign_maximize,
+              handle_foreign_maximize);
+    listen_to(&window->foreign->events.request_fullscreen, &window->foreign_fullscreen,
+              handle_foreign_fullscreen);
     stack_add(window);
 }
 
@@ -140,6 +178,8 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
     window->mapped = false;
     wl_list_remove(&window->foreign_activate.link);
     wl_list_remove(&window->foreign_close.link);
+    wl_list_remove(&window->foreign_maximize.link);
+    wl_list_remove(&window->foreign_fullscreen.link);
     wlr_foreign_toplevel_handle_v1_destroy(window->foreign);
     window->foreign = NULL;
     stack_remove(window);
@@ -149,13 +189,16 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
         window->xdg->base->data = NULL;
     }
     window->box = (struct wlr_box){0};
+    window->screen[0] = '\0';
 }
 
 static void handle_commit(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, commit);
     window->dirty = true;
     if (window->xdg && window->xdg->base->initial_commit) {
-        struct output *output = output_main(window->server);
+        struct wlr_output *asked = window->xdg->requested.fullscreen_output;
+        choose_screen(window, asked ? output_from(window->server, asked) : NULL);
+        const struct output *output = output_named(window->server, window->screen);
         if (output) {
             wlr_fractional_scale_v1_notify_scale(window->xdg->base->surface,
                                                  output->wlr_output->scale);
@@ -163,7 +206,8 @@ static void handle_commit(struct wl_listener *listener, void *data) {
                                                    (int32_t)(output->wlr_output->scale + 0.99F));
         }
         wlr_xdg_toplevel_set_wm_capabilities(window->xdg,
-                                             WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
+                                             WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN |
+                                                 WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE);
         if (window->xdg->parent) {
             wlr_xdg_toplevel_set_size(window->xdg, 0, 0);
             return;
@@ -171,9 +215,10 @@ static void handle_commit(struct wl_listener *listener, void *data) {
         wlr_xdg_toplevel_set_tiled(window->xdg,
                                    WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
         window->fullscreen = window->xdg->requested.fullscreen;
-        struct wlr_box box = stack_front_box(window->server, window->fullscreen);
+        window->maximized = window->xdg->requested.maximized;
         wlr_xdg_toplevel_set_fullscreen(window->xdg, window->fullscreen);
-        window_configure(window, box);
+        wlr_xdg_toplevel_set_maximized(window->xdg, window->maximized);
+        window_configure(window, stack_box(window));
     } else if (window->mapped && window->parent) {
         struct wlr_box size = window_geometry(window);
         if (size.width != window->box.width || size.height != window->box.height) {
@@ -186,7 +231,22 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data) 
     struct window *window = wl_container_of(listener, window, request_fullscreen);
     bool wanted = window->xdg ? window->xdg->requested.fullscreen : window->x11->fullscreen;
     if (window->mapped) {
+        struct wlr_output *asked = window->xdg ? window->xdg->requested.fullscreen_output : NULL;
+        if (wanted && asked && output_from(window->server, asked)) {
+            choose_screen(window, output_from(window->server, asked));
+        }
         window_set_fullscreen(window, wanted);
+    } else if (window->xdg && window->xdg->base->initialized) {
+        wlr_xdg_surface_schedule_configure(window->xdg->base);
+    }
+}
+
+static void handle_request_maximize(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, request_maximize);
+    bool wanted = window->xdg ? window->xdg->requested.maximized
+                              : window->x11->maximized_horz && window->x11->maximized_vert;
+    if (window->mapped) {
+        window_set_maximized(window, wanted);
     } else if (window->xdg && window->xdg->base->initialized) {
         wlr_xdg_surface_schedule_configure(window->xdg->base);
     }
@@ -226,6 +286,24 @@ void window_set_fullscreen(struct window *window, bool fullscreen) {
     }
     wlr_foreign_toplevel_handle_v1_set_fullscreen(window->foreign, fullscreen);
     stack_arrange(window->server);
+    ipc_changed(window->server);
+}
+
+/* Fills the space between the bar and the command line. Dialogs keep the size they chose. */
+void window_set_maximized(struct window *window, bool maximized) {
+    if (window->xdg) {
+        maximized = maximized && !window->parent;
+        wlr_xdg_toplevel_set_maximized(window->xdg, maximized);
+    } else {
+        wlr_xwayland_surface_set_maximized(window->x11, maximized, maximized);
+    }
+    window->maximized = maximized;
+    if (maximized && window->fullscreen) {
+        window_set_fullscreen(window, false);
+    }
+    wlr_foreign_toplevel_handle_v1_set_maximized(window->foreign, maximized);
+    stack_arrange(window->server);
+    ipc_changed(window->server);
 }
 
 static struct window *window_create(struct server *server) {
@@ -243,6 +321,7 @@ static void handle_xdg_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->destroy.link);
     wl_list_remove(&window->new_popup.link);
     wl_list_remove(&window->request_fullscreen.link);
+    wl_list_remove(&window->request_maximize.link);
     wl_list_remove(&window->set_title.link);
     wl_list_remove(&window->set_app_id.link);
     wl_list_remove(&window->set_parent.link);
@@ -271,6 +350,8 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     listen_to(&toplevel->events.destroy, &window->destroy, handle_xdg_destroy);
     listen_to(&toplevel->events.request_fullscreen, &window->request_fullscreen,
               handle_request_fullscreen);
+    listen_to(&toplevel->events.request_maximize, &window->request_maximize,
+              handle_request_maximize);
     listen_to(&toplevel->events.set_title, &window->set_title, handle_set_title);
     listen_to(&toplevel->events.set_app_id, &window->set_app_id, handle_set_app_id);
     listen_to(&toplevel->events.set_parent, &window->set_parent, handle_set_parent);
@@ -281,10 +362,10 @@ static void handle_popup_commit(struct wl_listener *listener, void *data) {
     if (!popup->popup->base->initial_commit) {
         return;
     }
-    struct output *output = output_main(popup->server);
     int x = 0;
     int y = 0;
     wlr_scene_node_coords(&popup->tree->node.parent->node, &x, &y);
+    const struct output *output = output_at(popup->server, x, y);
     if (output) {
         struct wlr_box room = output->full;
         room.x -= x;
@@ -463,6 +544,7 @@ static void handle_x11_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->request_configure.link);
     wl_list_remove(&window->request_activate.link);
     wl_list_remove(&window->request_fullscreen.link);
+    wl_list_remove(&window->request_maximize.link);
     wl_list_remove(&window->set_title.link);
     wl_list_remove(&window->set_app_id.link);
     wl_list_remove(&window->set_parent.link);
@@ -494,6 +576,8 @@ static void handle_new_x11(struct wl_listener *listener, void *data) {
               handle_request_activate);
     listen_to(&surface->events.request_fullscreen, &window->request_fullscreen,
               handle_request_fullscreen);
+    listen_to(&surface->events.request_maximize, &window->request_maximize,
+              handle_request_maximize);
     listen_to(&surface->events.set_title, &window->set_title, handle_set_title);
     listen_to(&surface->events.set_class, &window->set_app_id, handle_set_app_id);
     listen_to(&surface->events.set_parent, &window->set_parent, handle_set_parent);

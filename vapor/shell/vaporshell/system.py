@@ -115,6 +115,7 @@ class Programs:
 
 
 _SIZES = Path(GLib.get_user_state_dir()) / "vapor" / "sizes.json"
+_SCREENS = _SIZES.with_name("screens.json")
 
 
 STILL = Path(GLib.get_user_config_dir()) / "vapor/still-background"
@@ -127,6 +128,25 @@ def saved_sizes():
         return json.loads(_SIZES.read_text())
     except (OSError, ValueError):
         return {}
+
+
+def saved_screens():
+    """{"main": name, "sides": {name: "left"}} for more than one screen."""
+    try:
+        return json.loads(_SCREENS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_screens(main=None, side=None):
+    """`side` is (screen, side of the main one)."""
+    screens = saved_screens()
+    if main:
+        screens["main"] = main
+    if side:
+        screens.setdefault("sides", {})[side[0]] = side[1]
+    _SCREENS.parent.mkdir(parents=True, exist_ok=True)
+    _SCREENS.write_text(json.dumps(screens))
 
 
 def save_size(screen, size):

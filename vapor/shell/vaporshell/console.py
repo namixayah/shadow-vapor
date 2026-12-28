@@ -23,7 +23,7 @@ class Console:
         self._past, self._place = [], 0
         self._matches, self._pick = [], 0
         self._known = programs()
-        self._open = False
+        self._open, self._width = False, None
         self.folder = str(Path.home())
 
         self._prompt = label("~", "tide", "line", max_width_chars=26, ellipsize=Pango.EllipsizeMode.START)
@@ -58,7 +58,9 @@ class Console:
 
     def place(self, width):
         """Lines up with the front window, whose left edge is the compositor's to choose."""
-        LayerShell.set_margin(self.window, LayerShell.Edge.LEFT, int(width * 0.3) if width >= 1000 else 0)
+        if width != self._width:
+            self._width = width
+            LayerShell.set_margin(self.window, LayerShell.Edge.LEFT, int(width * 0.3) if width >= 1000 else 0)
 
     def set_folder(self, folder):
         self.folder = folder

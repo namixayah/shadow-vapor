@@ -519,7 +519,8 @@ vapor() {
     gir1.2-gtk4layershell-1.0 gir1.2-gtk4sessionlock-1.0 libgtk4-layer-shell0 gir1.2-vte-3.91 gir1.2-nm-1.0 gir1.2-polkit-1.0 network-manager wpasupplicant \
     nm-connection-editor network-manager-openvpn-gnome ca-certificates bluez upower power-profiles-daemon wireplumber \
     pulseaudio-utils brightnessctl playerctl swayidle wlopm wlr-randr grim wl-clipboard fontconfig nano man-db \
-    xdg-utils xdg-user-dirs xdg-desktop-portal-wlr xdg-desktop-portal-gtk gnome-keyring
+    libglib2.0-bin udisks2 xdg-utils xdg-terminal-exec shared-mime-info loupe papers showtime gnome-text-editor file-roller \
+    xdg-user-dirs xdg-desktop-portal-wlr xdg-desktop-portal-gtk gnome-keyring
   task "Building the compositor" vapor_build
   task "Copying the desktop" vapor_files
   task "Checking that the desktop can start" vapor_check
@@ -575,7 +576,7 @@ vapor_build() {
   rm -rf "$work"
   return "$code"
 }
-vapor_tools="vapor-shell vapor-term vapor-files vapor-browse vapor-update vapor-system vapor-lock"
+vapor_tools="vapor-shell vapor-term vapor-files vapor-browse vapor-update settings vapor-system vapor-lock"
 vapor_units="vapor-session.target vapor-shell.service vapor-sky.service vapor-idle.service"
 vapor_files() {
   local name from=$here/vapor
@@ -593,6 +594,8 @@ vapor_files() {
   sudo install -Dm644 "$from/session/portals.conf" /usr/local/share/xdg-desktop-portal/vapor-portals.conf
   sudo install -Dm644 "$from/session/pam" /etc/pam.d/vapor-lock
   for name in "$from"/session/apps/*.desktop; do sudo install -Dm644 "$name" "/usr/local/share/applications/$(basename "$name")"; done
+  sudo install -Dm644 "$from/session/apps/vapor-mimeapps.list" /usr/local/share/applications/vapor-mimeapps.list
+  sudo install -Dm644 "$from/session/apps/vapor-xdg-terminals.list" /usr/local/share/xdg-terminal-exec/vapor-xdg-terminals.list
   sudo install -Dm644 "$from/shell/art/MPLUS1Code.ttf" /usr/local/share/fonts/vapor/MPLUS1Code.ttf
   fc-cache -f /usr/local/share/fonts/vapor
   settings_into "$from/session/vapor.conf" "$config/vapor/vapor.conf"
@@ -602,6 +605,7 @@ vapor_remove() {
   for name in $vapor_tools vapor vapor-sky vapor-session vapor-report; do sudo rm -f "/usr/local/bin/$name"; done
   for name in $vapor_units; do sudo rm -f "/usr/local/lib/systemd/user/$name"; done
   for name in Shell Files System; do sudo rm -f "/usr/local/share/applications/org.shadowvapor.$name.desktop"; done
+  sudo rm -f /usr/local/share/applications/vapor-mimeapps.list /usr/local/share/xdg-terminal-exec/vapor-xdg-terminals.list
   sudo rm -rf /usr/local/lib/vapor /usr/local/share/fonts/vapor /usr/local/libexec/vapor-startup \
     /usr/share/wayland-sessions/vapor.desktop /usr/share/wayland-sessions/vapor-safe.desktop /usr/local/share/xdg-desktop-portal/vapor-portals.conf /etc/pam.d/vapor-lock
   rm -rf "$config/vapor"
