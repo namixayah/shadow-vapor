@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=Shadow Vapor
-Description=A cut cherry blossom that opens while the computer starts
+Description=A city whose lights come up while the computer starts
 ModuleName=script
 
 [script]
