@@ -35,6 +35,11 @@ entry > text > selection {{ background: {TIDE}; color: {DEEP}; }}
 .choice.on {{ background: alpha({TIDE}, 0.16); color: {EMBER}; }}
 .field {{ padding: 3px 0; }}
 .notice {{ background: alpha({DEEP}, 0.88); padding: 14px 20px; }}
+popover > contents {{ background: alpha({DEEP}, 0.95); border: none; border-radius: 0; box-shadow: none; padding: 12px;
+  color: {ICE}; font-family: "M PLUS 1 Code", "M+ 1 Code", monospace; font-size: 15px; }}
+popover .choice {{ min-height: 30px; }}
+popover .choice:hover, popover .choice:focus {{ background: alpha({TIDE}, 0.16); color: {EMBER}; }}
+paned > separator {{ background: alpha({TIDE}, 0.25) content-box; min-width: 1px; min-height: 1px; padding: 7px; }}
 vte-terminal {{ background: none; }}
 progressbar trough {{ background: alpha({TIDE}, 0.2); min-height: 8px; border: none; border-radius: 0; }}
 progressbar progress {{ background: {ICE}; min-height: 8px; border: none; border-radius: 0; }}

@@ -69,6 +69,12 @@ static bool add_bind(struct config *config, const char *text) {
     return true;
 }
 
+/* Below a third, nothing can be read. */
+double config_opacity(const char *text) {
+    double value = strtod(text, NULL);
+    return value < 0.3 ? 0.3 : value > 1 ? 1 : value;
+}
+
 static bool set(struct config *config, const char *key, const char *value) {
     if (strcmp(key, "bind") == 0) {
         return add_bind(config, value);
@@ -87,6 +93,8 @@ static bool set(struct config *config, const char *key, const char *value) {
         config->natural_scroll = strcmp(value, "on") == 0;
     } else if (strcmp(key, "tap") == 0) {
         config->tap = strcmp(value, "on") == 0;
+    } else if (strcmp(key, "opacity") == 0) {
+        config->opacity = config_opacity(value);
     } else if (strcmp(key, "scale") == 0) {
         config->scale = strtod(value, NULL);
     } else {
@@ -116,6 +124,7 @@ void config_load(struct config *config) {
     wl_list_init(&config->binds);
     config->typing_apps = strdup("foot footclient org.shadowvapor.Shell");
     config->startup = strdup("vapor-shell");
+    config->opacity = 0.7;
     config->tap = true;
     config->natural_scroll = true;
     for (size_t i = 0; i < sizeof(default_binds) / sizeof(*default_binds); i++) {

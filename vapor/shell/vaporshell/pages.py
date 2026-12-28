@@ -5,7 +5,9 @@ import re
 import shlex
 import subprocess
 
-from . import system
+from gi.repository import Gio, GLib
+
+from . import compositor, system, updates
 from .network import (
     EAP,
     EAP192,
@@ -30,9 +32,10 @@ def output_of(*command):
 
 
 class Pages:
-    def __init__(self, panel, networks, bluetooth, notices, start):
+    def __init__(self, panel, networks, bluetooth, notices, start, run_line):
         self.panel, self.networks, self.bluetooth = panel, networks, bluetooth
-        self.notices, self.start = notices, start
+        self.notices, self.start, self.run_line = notices, start, run_line
+        self._updates, self._checking = None, False
 
     def all(self):
         """(name, words to find it by, page) for the search line."""
@@ -41,7 +44,8 @@ class Pages:
             ("VPN", "private network", self.vpn),
             ("Bluetooth", "headphones, mice, keyboards", self.bluetooth_devices),
             ("Sound", "volume, speakers, microphone", self.sound),
-            ("Screen", "brightness, size, monitors", self.screen),
+            ("Screen", "brightness, size, monitors, transparent windows, moving background", self.screen),
+            ("Updates", "update, upgrade, new version, install", self.update),
             ("Power", "sleep, restart, shut down, lock", self.power),
             ("Notices", "notifications you missed", self.notice_list),
             ("Keys", "keyboard shortcuts, help", self.keys),
@@ -250,7 +254,82 @@ class Pages:
                     self.panel.refresh()
 
                 items.append(Item(f"Size of things on {name}", value=f"{scale * 100:.0f}%", change=resize))
-        self.panel.show_list("Screen", items, "" if items else "No screens can be changed.", "wlr-randr")
+        opacity = (compositor.ask("state") or {}).get("opacity", 1)
+
+        def fade(step):
+            value = round(min(1, max(0.3, opacity - step * 0.05)), 2)
+            compositor.ask(f"opacity {value}")
+            system.save_size(system.OPACITY, value)
+            self.panel.refresh()
+
+        items.append(Item("See-through apps", value=f"{(1 - opacity) * 100:.0f}%", change=fade))
+        still = system.STILL.exists()
+
+        def move(_step=0):
+            if still:
+                system.STILL.unlink()
+            else:
+                system.STILL.parent.mkdir(parents=True, exist_ok=True)
+                system.STILL.touch()
+            output_of("systemctl", "--user", "start" if still else "stop", "vapor-sky.service")
+            self.panel.refresh()
+
+        items.append(Item("Moving background", value="Off" if still else "On", act=move, change=move))
+        self.panel.show_list("Screen", items, "", "wlr-randr")
+
+    # Updates
+
+    def update(self):
+        """Checks when it is opened, and again when asked."""
+        if self._updates is None and not self._checking:
+            self.check_updates()
+            return
+        found = self._updates or updates.Found()
+        vapor = {"new": "New version", "same": "Up to date", "unknown": "Update once to find out"}.get(found.vapor, "")
+        problem = found.vapor if found.vapor not in ("", "new", "same", "unknown") else ""
+        count = None if found.ubuntu is None else len(found.ubuntu)
+        items = [Item("Update everything", style="ember", act=lambda: self._install("all")),
+                 Item("Vapor", value="Checking" if self._checking else vapor or "Not known", act=lambda: self._install("vapor"))]
+        if found.news:
+            items.append(Item("What is new in Vapor", value=str(len(found.news)), act=lambda: self.panel.open(self._news)))
+        items.append(Item("Ubuntu's programs", f"list from {updates.age_text(found.list_age)}" if found.list_age is not None else "",
+                          "Checking" if self._checking else "Not known" if count is None else f"{count} new" if count else "Up to date",
+                          act=lambda: self._install("ubuntu")))
+        if count:
+            items.append(Item("Which programs", act=lambda: self.panel.open(self._programs)))
+        items.append(Item("Check again", act=self.check_updates))
+        if found.restart:
+            items.append(Item("Restart to finish", "Ubuntu asks for it", style="hot", act=lambda: self.panel.open(self.power)))
+        self.panel.show_list("Updates", items, problem, "vapor-update")
+
+    def check_updates(self):
+        if self._checking:
+            return
+        self._checking = True
+
+        def work(task, *_):
+            found = updates.check()
+            GLib.idle_add(finished, found)
+            task.return_boolean(True)
+
+        def finished(found):
+            self._updates, self._checking = found, False
+            self.panel.refresh(self.update)
+            return False
+
+        Gio.Task.new(None, None, None).run_in_thread(work)
+        self.update()
+
+    def _install(self, what):
+        self._updates = None
+        self.panel.close()
+        self.run_line(f"vapor-update {what}")
+
+    def _news(self):
+        self.panel.show_list("What is new in Vapor", [Item(line) for line in self._updates.news])
+
+    def _programs(self):
+        self.panel.show_list("New for Ubuntu", [Item(name, value=version) for name, version in self._updates.ubuntu])
 
     # Power, notices and keys
 
@@ -297,7 +376,8 @@ class Pages:
             ("Windows key", "type a command, or go back to the mouse"), ("Alt+Tab", "the window you used last"),
             ("Windows+Tab", "see every window"), ("Windows+1 to 9", "a window by its place"),
             ("Windows+F", "fill the screen"), ("Windows+Q", "close the window"), ("Windows+Enter", "a new terminal"),
-            ("Windows+L", "lock"), ("Windows+Shift+T", "touch on or off"), ("Print", "picture of the screen"),
+            ("Ctrl+Shift+P", "everything the terminal can do"), ("m", "every key in Files"),
+            ("Windows+L", "lock"), ("Windows+Shift+T", "touch on or off"), ("Windows+Shift+O", "solid or see-through apps"), ("Print", "picture of the screen"),
             ("Windows+Shift+E", "log out"),
         ]
         self.panel.show_list("Keys", [Item(name, value=what) for name, what in shortcuts])

@@ -11,12 +11,12 @@ log=${XDG_STATE_HOME:-$HOME/.local/state}/vapor.log
 
 debug=
 if [ "${1:-}" = safe ]; then
-  export WLR_NO_HARDWARE_CURSORS=1 WLR_SCENE_DISABLE_DIRECT_SCANOUT=1 GSK_RENDERER=cairo
+  export WLR_NO_HARDWARE_CURSORS=1 WLR_SCENE_DISABLE_DIRECT_SCANOUT=1 GSK_RENDERER=cairo VAPOR_STILL=1
   debug=--debug
 fi
 # shellcheck disable=SC2086
 /usr/local/bin/vapor $debug --startup /usr/local/libexec/vapor-startup >"$log" 2>&1
 code=$?
 systemctl --user stop vapor-session.target
-systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY VAPOR_SOCKET XDG_CURRENT_DESKTOP GSK_RENDERER
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY VAPOR_SOCKET XDG_CURRENT_DESKTOP GSK_RENDERER VAPOR_STILL
 exit $code

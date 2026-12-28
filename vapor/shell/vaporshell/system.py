@@ -117,6 +117,10 @@ class Programs:
 _SIZES = Path(GLib.get_user_state_dir()) / "vapor" / "sizes.json"
 
 
+STILL = Path(GLib.get_user_config_dir()) / "vapor/still-background"
+OPACITY = "window opacity"
+
+
 def saved_sizes():
     """The size of things chosen for each screen, by the screen's name."""
     try:

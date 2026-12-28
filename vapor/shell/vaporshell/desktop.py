@@ -20,7 +20,7 @@ from .notices import Notices
 from .pages import Pages
 from .panel import Field, Item, Panel
 from .search import Match, path_text
-from .system import GB, Battery, memory, saved_sizes
+from .system import GB, OPACITY, Battery, memory, saved_sizes
 
 APP_ID = "org.shadowvapor.Desktop"
 SHELL_ID = "org.shadowvapor.Shell"
@@ -69,7 +69,7 @@ class Desktop(Gtk.Application):
         self.notices = Notices(self)
         self.networks = Networks(self._network_changed)
         self.bluetooth = Bluetooth(self._bluetooth_changed, self._pairing_question)
-        self.pages = Pages(self.panel, self.networks, self.bluetooth, self.notices, start)
+        self.pages = Pages(self.panel, self.networks, self.bluetooth, self.notices, start, self.run_line)
         self._build_bar()
         self.console = Console(self, self._things, self.run_line)
         AdminPrompt(self.panel)
@@ -78,6 +78,9 @@ class Desktop(Gtk.Application):
         self._arrange()
         self.battery = Battery(self._battery_changed)
         self.watcher = compositor.Watcher(self._state_changed, self._event)
+        opacity = saved_sizes().get(OPACITY)
+        if opacity:
+            compositor.ask(f"opacity {float(opacity)}")
         self._tick()
         GLib.timeout_add_seconds(2, self._tick)
         self._network_changed()

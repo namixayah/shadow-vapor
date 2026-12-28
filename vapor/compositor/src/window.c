@@ -241,11 +241,23 @@ static void handle_xdg_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->unmap.link);
     wl_list_remove(&window->commit.link);
     wl_list_remove(&window->destroy.link);
+    wl_list_remove(&window->new_popup.link);
     wl_list_remove(&window->request_fullscreen.link);
     wl_list_remove(&window->set_title.link);
     wl_list_remove(&window->set_app_id.link);
     wl_list_remove(&window->set_parent.link);
     free(window);
+}
+
+/* Menus and tooltips. An app waits for an answer to each one, and stands still without it. */
+static void handle_new_popup(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, new_popup);
+    struct wlr_xdg_popup *popup = data;
+    if (window->live) {
+        popup_create(window->server, popup, window->live);
+    } else {
+        wlr_xdg_popup_destroy(popup);
+    }
 }
 
 static void handle_new_toplevel(struct wl_listener *listener, void *data) {
@@ -255,6 +267,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     listen_to(&toplevel->base->surface->events.map, &window->map, handle_map);
     listen_to(&toplevel->base->surface->events.unmap, &window->unmap, handle_unmap);
     listen_to(&toplevel->base->surface->events.commit, &window->commit, handle_commit);
+    listen_to(&toplevel->base->events.new_popup, &window->new_popup, handle_new_popup);
     listen_to(&toplevel->events.destroy, &window->destroy, handle_xdg_destroy);
     listen_to(&toplevel->events.request_fullscreen, &window->request_fullscreen,
               handle_request_fullscreen);

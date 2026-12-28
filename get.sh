@@ -8,7 +8,7 @@ set -euo pipefail
 # Everything is in a function, so a download that stops halfway runs nothing.
 main() {
   local ref=${SHADOW_VAPOR_REF:-main}
-  local home=${XDG_DATA_HOME:-$HOME/.local/share}/shadow-vapor work
+  local home=${XDG_DATA_HOME:-$HOME/.local/share}/shadow-vapor work commit
   if [ "$(id -u)" = 0 ]; then echo "Error: run this as yourself, not as root or with sudo." >&2; exit 1; fi
   for tool in curl tar gzip; do
     command -v "$tool" >/dev/null || { echo "Error: $tool is missing. Install it with: sudo apt install $tool" >&2; exit 1; }
@@ -21,8 +21,12 @@ main() {
   # shellcheck disable=SC2064 # the folder name is fixed now on purpose
   trap "rm -rf '$work'" EXIT
   echo "Downloading Shadow Vapor ($ref)"
-  curl -fsSL "https://codeload.github.com/namixayah/shadow-vapor/tar.gz/$ref" | tar -xz -C "$work" --strip-components=1
+  # The exact version is written down, so that Settings can tell when there is a newer one.
+  commit=$(curl -fsSL -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/namixayah/shadow-vapor/commits/$ref" 2>/dev/null) || commit=
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || commit=
+  curl -fsSL "https://codeload.github.com/namixayah/shadow-vapor/tar.gz/${commit:-$ref}" | tar -xz -C "$work" --strip-components=1
   [ -f "$work/install.sh" ] || { echo "Error: the download is incomplete. Try again." >&2; exit 1; }
+  if [ -n "$commit" ]; then echo "$commit" >"$work/version"; fi
   mkdir -p "$(dirname "$home")"
   rm -rf "$home"
   cp -r "$work" "$home"

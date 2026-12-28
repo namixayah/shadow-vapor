@@ -42,7 +42,8 @@ struct config {
     char *typing_apps; /* space separated app ids that work without a mouse */
     char *startup;
     bool natural_scroll, tap;
-    double scale; /* 0 chooses one from the screen's size */
+    double opacity; /* of apps that draw a solid background */
+    double scale;   /* 0 chooses one from the screen's size */
     struct wl_list binds;
 };
 
@@ -84,6 +85,7 @@ struct server {
     struct wl_event_source *ghost_timer;
     uint32_t next_window_id;
     bool locked, overview, touch_off, keys_only;
+    bool solid;       /* apps are not see-through for now */
     bool super_alone; /* Super was pressed and nothing else since */
     int swipe_fingers;
     double swipe_dx, swipe_dy;
@@ -116,7 +118,7 @@ struct window {
     bool mapped, fullscreen, moving, dirty;
 
     struct wl_listener map, unmap, commit, destroy;
-    struct wl_listener request_fullscreen, set_title, set_app_id, set_parent;
+    struct wl_listener new_popup, request_fullscreen, set_title, set_app_id, set_parent;
     struct wl_listener associate, dissociate, request_configure, request_activate;
     struct wl_listener foreign_activate, foreign_close;
 };
@@ -133,6 +135,7 @@ struct layer_surface {
 /* config.c */
 void config_load(struct config *config);
 void config_finish(struct config *config);
+double config_opacity(const char *text);
 bool config_is_typing_app(const struct config *config, const char *app_id);
 
 /* output.c */
@@ -177,6 +180,7 @@ void stack_cycle(struct server *server, bool backwards);
 void stack_set_overview(struct server *server, bool on);
 void stack_toggle_fullscreen(struct server *server);
 void stack_arrange(struct server *server);
+void stack_fade(struct server *server);
 bool stack_animate(struct server *server);
 void stack_focus(struct server *server);
 int stack_refresh_ghosts(void *data);

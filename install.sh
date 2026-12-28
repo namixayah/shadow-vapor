@@ -514,7 +514,7 @@ vapor() {
   if ! available libwlroots-0.19-dev; then task "Turning on Ubuntu's universe packages" vapor_universe; fi
   if ! available libwlroots-0.19-dev; then vapor_no_wlroots; fi
   task "Installing what it is built with" apt_install meson ninja-build gcc pkgconf libwayland-dev wayland-protocols \
-    libwlroots-0.19-dev libxkbcommon-dev libinput-dev libxcb1-dev libxcb-icccm4-dev
+    libwlroots-0.19-dev libegl-dev libgles-dev libpixman-1-dev libxkbcommon-dev libinput-dev libxcb1-dev libxcb-icccm4-dev
   task "Installing what it runs with" apt_install xwayland python3-gi python3-gi-cairo gir1.2-gtk-4.0 \
     gir1.2-gtk4layershell-1.0 gir1.2-gtk4sessionlock-1.0 libgtk4-layer-shell0 gir1.2-vte-3.91 gir1.2-nm-1.0 gir1.2-polkit-1.0 network-manager wpasupplicant \
     nm-connection-editor network-manager-openvpn-gnome ca-certificates bluez upower power-profiles-daemon wireplumber \
@@ -530,6 +530,7 @@ vapor() {
 # Finds a missing library now, and not as a black screen after signing in.
 vapor_check() {
   PYTHONPATH=/usr/local/lib/vapor python3 - <<'E'
+import curses
 import vaporshell
 from ctypes import CDLL
 from gi.repository import NM, Gdk, Gtk, Gtk4LayerShell, Gtk4SessionLock, Polkit, PolkitAgent, Vte
@@ -570,12 +571,12 @@ vapor_build() {
   local work code=0
   work=$(mktemp -d)
   { meson setup "$work" "$here/vapor/compositor" --buildtype=release -Dwerror=false && ninja -C "$work" && "$work/vapor" --version &&
-    sudo install -Dm755 "$work/vapor" /usr/local/bin/vapor; } || code=1
+    sudo install -Dm755 -t /usr/local/bin "$work/vapor" "$work/vapor-sky"; } || code=1
   rm -rf "$work"
   return "$code"
 }
-vapor_tools="vapor-shell vapor-term vapor-files vapor-system vapor-lock"
-vapor_units="vapor-session.target vapor-shell.service vapor-idle.service"
+vapor_tools="vapor-shell vapor-term vapor-files vapor-browse vapor-update vapor-system vapor-lock"
+vapor_units="vapor-session.target vapor-shell.service vapor-sky.service vapor-idle.service"
 vapor_files() {
   local name from=$here/vapor
   command_file
@@ -598,7 +599,7 @@ vapor_files() {
 }
 vapor_remove() {
   local name
-  for name in $vapor_tools vapor vapor-session vapor-report; do sudo rm -f "/usr/local/bin/$name"; done
+  for name in $vapor_tools vapor vapor-sky vapor-session vapor-report; do sudo rm -f "/usr/local/bin/$name"; done
   for name in $vapor_units; do sudo rm -f "/usr/local/lib/systemd/user/$name"; done
   for name in Shell Files System; do sudo rm -f "/usr/local/share/applications/org.shadowvapor.$name.desktop"; done
   sudo rm -rf /usr/local/lib/vapor /usr/local/share/fonts/vapor /usr/local/libexec/vapor-startup \

@@ -448,6 +448,11 @@ static bool window_shortcut(struct server *server, uint32_t mods, xkb_keysym_t s
             ipc_changed(server);
             return true;
         }
+        if (sym == XKB_KEY_o) {
+            server->solid = !server->solid;
+            stack_fade(server);
+            return true;
+        }
         if (sym == XKB_KEY_e) {
             wl_display_terminate(server->display);
             return true;
