@@ -29,6 +29,7 @@ Log out and choose Vapor on the login screen.
 - Settings, Wi-Fi, Bluetooth, sound and power are panels for the keyboard: arrows, Enter, Esc.
 - Wi-Fi covers open, OWE, WPA2 and WPA3 networks, and work or school networks (PEAP, TTLS, TLS, PWD).
 - Your settings are in `~/.config/vapor/vapor.conf`. The log is `~/.local/state/vapor.log`.
+- Black screen? Choose **Vapor (safe graphics)** on the login screen, and send what `vapor-report` prints.
 
 `vapor/tests` has the checks: `python3 vapor/tests/test_text.py` needs nothing else, and
 `wifi-vm.sh` signs in to real access points on simulated radios.

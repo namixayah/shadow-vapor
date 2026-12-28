@@ -390,6 +390,7 @@ check() {
   fi
   last=$(find /tmp -maxdepth 1 -name 'shadow-vapor.*.log' -user "$(id -un)" -size +0 -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
   if [ -n "$last" ]; then wrong "An install stopped with an error. Its last lines:" "$last"; tail -n 15 "$last" | sed 's/^/           /'; fi
+  if [ -x /usr/local/bin/vapor ]; then say "Vapor"; "$here/vapor/session/vapor-report"; fi
   if [ "$bad" = 0 ]; then
     say "Everything is in place"
     echo "Restart the computer. On the login screen, click your name, then the gear button in the corner."
@@ -545,7 +546,8 @@ vapor_files() {
   for name in $vapor_units; do sudo install -Dm644 "$from/session/$name" "/usr/local/lib/systemd/user/$name"; done
   sudo install -Dm755 "$from/session/vapor-session" /usr/local/bin/vapor-session
   sudo install -Dm755 "$from/session/vapor-startup" /usr/local/libexec/vapor-startup
-  sudo install -Dm644 "$from/session/vapor.desktop" /usr/share/wayland-sessions/vapor.desktop
+  sudo install -Dm755 "$from/session/vapor-report" /usr/local/bin/vapor-report
+  sudo install -Dm644 -t /usr/share/wayland-sessions "$from/session/vapor.desktop" "$from/session/vapor-safe.desktop"
   sudo install -Dm644 "$from/session/portals.conf" /usr/local/share/xdg-desktop-portal/vapor-portals.conf
   sudo install -Dm644 "$from/session/pam" /etc/pam.d/vapor-lock
   for name in "$from"/session/apps/*.desktop; do sudo install -Dm644 "$name" "/usr/local/share/applications/$(basename "$name")"; done
@@ -555,11 +557,11 @@ vapor_files() {
 }
 vapor_remove() {
   local name
-  for name in $vapor_tools vapor vapor-session; do sudo rm -f "/usr/local/bin/$name"; done
+  for name in $vapor_tools vapor vapor-session vapor-report; do sudo rm -f "/usr/local/bin/$name"; done
   for name in $vapor_units; do sudo rm -f "/usr/local/lib/systemd/user/$name"; done
   for name in Shell Files System; do sudo rm -f "/usr/local/share/applications/org.shadowvapor.$name.desktop"; done
   sudo rm -rf /usr/local/lib/vapor /usr/local/share/fonts/vapor /usr/local/libexec/vapor-startup \
-    /usr/share/wayland-sessions/vapor.desktop /usr/local/share/xdg-desktop-portal/vapor-portals.conf /etc/pam.d/vapor-lock
+    /usr/share/wayland-sessions/vapor.desktop /usr/share/wayland-sessions/vapor-safe.desktop /usr/local/share/xdg-desktop-portal/vapor-portals.conf /etc/pam.d/vapor-lock
   rm -rf "$config/vapor"
 }
 

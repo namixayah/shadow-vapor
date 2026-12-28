@@ -97,6 +97,7 @@ struct output {
     struct wlr_box full, usable;
     struct wlr_scene_rect *lock_cover;
     struct wl_listener frame, request_state, destroy;
+    bool drawn;
 };
 
 struct window {

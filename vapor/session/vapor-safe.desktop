@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Vapor (safe graphics)
+Comment=For a black screen: slower drawing and a longer log
+Exec=/usr/local/bin/vapor-session safe
+Type=Application
+DesktopNames=vapor

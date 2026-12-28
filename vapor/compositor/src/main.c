@@ -224,6 +224,11 @@ static bool start(struct server *server) {
     for (int i = 0; i < LAYER_COUNT; i++) {
         server->layers[i] = wlr_scene_tree_create(&server->scene->tree);
     }
+    /* Shown until the shell draws the city: a dark blue screen means the graphics work. */
+    static const float backdrop[4] = {0.01f, 0.09f, 0.14f, 1};
+    struct wlr_scene_rect *rect =
+        wlr_scene_rect_create(server->layers[LAYER_BACKGROUND], 24000, 24000, backdrop);
+    wlr_scene_node_set_position(&rect->node, -8000, -8000);
     create_globals(server);
     output_init(server);
     input_init(server);
@@ -279,7 +284,7 @@ int main(int argc, char *argv[]) {
         {0},
     };
     const char *startup = NULL;
-    enum wlr_log_importance level = WLR_ERROR;
+    enum wlr_log_importance level = WLR_INFO;
     int option = 0;
     while ((option = getopt_long(argc, argv, "s:dvh", options, NULL)) != -1) {
         switch (option) {

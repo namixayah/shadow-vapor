@@ -58,7 +58,12 @@ static double choose_scale(const struct wlr_output *output, int width) {
 static void handle_frame(struct wl_listener *listener, void *data) {
     struct output *output = wl_container_of(listener, output, frame);
     bool moving = stack_animate(output->server);
-    wlr_scene_output_commit(output->scene_output, NULL);
+    bool drawn = wlr_scene_output_commit(output->scene_output, NULL);
+    if (drawn != output->drawn) {
+        wlr_log(drawn ? WLR_INFO : WLR_ERROR, "Screen %s %s", output->wlr_output->name,
+                drawn ? "shows a picture" : "could not be drawn");
+        output->drawn = drawn;
+    }
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(output->scene_output, &now);
@@ -90,15 +95,11 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
     stack_arrange(server);
 }
 
-static void handle_new_output(struct wl_listener *listener, void *data) {
-    struct server *server = self.server;
-    struct wlr_output *wlr_output = data;
-    wlr_output_init_render(wlr_output, server->allocator, server->renderer);
-
+static bool turn_on(struct server *server, struct wlr_output *wlr_output,
+                    struct wlr_output_mode *mode) {
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, true);
-    struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
     if (mode) {
         wlr_output_state_set_mode(&state, mode);
     }
@@ -107,10 +108,38 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
         scale = choose_scale(wlr_output, mode ? mode->width : wlr_output->width);
     }
     wlr_output_state_set_scale(&state, (float)scale);
-    if (!wlr_output_commit_state(wlr_output, &state)) {
+    bool ok = wlr_output_commit_state(wlr_output, &state);
+    wlr_output_state_finish(&state);
+    if (mode) {
+        wlr_log(ok ? WLR_INFO : WLR_ERROR, "Screen %s %s %dx%d at %d mHz", wlr_output->name,
+                ok ? "uses" : "refused", mode->width, mode->height, mode->refresh);
+    }
+    return ok;
+}
+
+/* Some drivers refuse the best mode of a screen, so the others get a try. */
+static bool turn_on_somehow(struct server *server, struct wlr_output *wlr_output) {
+    struct wlr_output_mode *best = wlr_output_preferred_mode(wlr_output);
+    if (turn_on(server, wlr_output, best)) {
+        return true;
+    }
+    struct wlr_output_mode *mode;
+    wl_list_for_each(mode, &wlr_output->modes, link) {
+        if (mode != best && turn_on(server, wlr_output, mode)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void handle_new_output(struct wl_listener *listener, void *data) {
+    struct server *server = self.server;
+    struct wlr_output *wlr_output = data;
+    wlr_output_init_render(wlr_output, server->allocator, server->renderer);
+
+    if (!turn_on_somehow(server, wlr_output)) {
         wlr_log(WLR_ERROR, "Could not turn on screen %s", wlr_output->name);
     }
-    wlr_output_state_finish(&state);
 
     struct output *output = calloc(1, sizeof(*output));
     output->server = server;
