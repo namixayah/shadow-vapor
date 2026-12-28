@@ -64,12 +64,13 @@ static char *state(struct server *server) {
     if (!out) {
         return NULL;
     }
-    fprintf(
-        out,
-        "{\"mode\":\"%s\",\"console\":%s,\"overview\":%s,\"touch\":%s,\"locked\":%s,\"windows\":[",
-        server->keys_only ? "keys" : "mouse",
-        json_bool(server->console && server->focused_layer == server->console),
-        json_bool(server->overview), json_bool(!server->touch_off), json_bool(server->locked));
+    fprintf(out,
+            "{\"mode\":\"%s\",\"console\":%s,\"overview\":%s,\"touch\":%s,\"locked\":%s,"
+            "\"opacity\":%.2f,\"windows\":[",
+            server->keys_only ? "keys" : "mouse",
+            json_bool(server->console && server->focused_layer == server->console),
+            json_bool(server->overview), json_bool(!server->touch_off), json_bool(server->locked),
+            server->config.opacity);
     const char *comma = "";
     const struct window *window;
     wl_list_for_each(window, &server->windows, link) {
@@ -120,6 +121,10 @@ static bool run(struct server *server, const char *command, const char *argument
     } else if (strcmp(command, "touch") == 0) {
         server->touch_off = !wanted(argument, !server->touch_off);
         ipc_changed(server);
+    } else if (strcmp(command, "opacity") == 0 && *argument) {
+        server->config.opacity = config_opacity(argument);
+        server->solid = false;
+        stack_fade(server);
     } else if (strcmp(command, "exit") == 0) {
         wl_display_terminate(server->display);
     } else {

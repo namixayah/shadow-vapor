@@ -1,10 +1,12 @@
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_xdg_shell.h>
 
 #include "vapor.h"
 
@@ -14,6 +16,7 @@
 /* Where one buffer of a window sits inside the window, at full size. */
 struct piece {
     int x, y, width, height;
+    float alpha;
     struct wl_listener destroy;
 };
 
@@ -96,6 +99,7 @@ static void copy_pieces(struct wlr_scene_tree *from, struct wlr_scene_tree *to, 
         piece->y = y + node->y;
         piece->width = source->dst_width;
         piece->height = source->dst_height;
+        piece->alpha = source->opacity;
         copy->node.data = piece;
         listen_to(&copy->node.events.destroy, &piece->destroy, destroy_piece);
         wlr_scene_buffer_set_source_box(copy, &source->src_box);
@@ -114,14 +118,103 @@ static void pose_ghost(struct window *window) {
                                     (int)round(piece->y * now.scale));
         wlr_scene_buffer_set_dest_size(buffer, (int)fmax(1, round(piece->width * now.scale)),
                                        (int)fmax(1, round(piece->height * now.scale)));
-        wlr_scene_buffer_set_opacity(buffer, (float)now.alpha);
+        wlr_scene_buffer_set_opacity(buffer, (float)now.alpha * piece->alpha);
     }
+}
+
+/* The parts of a window that are drawn, from bottom to top. */
+struct part {
+    struct wlr_scene_buffer *buffer;
+    struct wlr_surface *surface;
+    struct wlr_box box;
+    bool menu;
+};
+
+#define MAX_PARTS 64
+struct parts {
+    struct part list[MAX_PARTS];
+    int count;
+};
+
+static void add_part(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+    struct parts *parts = data;
+    struct wlr_scene_surface *scene = wlr_scene_surface_try_from_buffer(buffer);
+    if (!scene || parts->count == MAX_PARTS) {
+        return;
+    }
+    struct wlr_surface *surface = scene->surface;
+    parts->list[parts->count++] = (struct part){
+        .buffer = buffer,
+        .surface = surface,
+        .box = {x, y, surface->current.width, surface->current.height},
+        .menu = wlr_xdg_popup_try_from_wlr_surface(wlr_surface_get_root_surface(surface)) != NULL,
+    };
+}
+
+static bool is_solid(const struct part *part) {
+    pixman_box32_t all = {0, 0, part->box.width, part->box.height};
+    return pixman_region32_contains_rectangle(&part->surface->opaque_region, &all) ==
+           PIXMAN_REGION_IN;
+}
+
+/*
+ * Some apps draw several solid layers on top of each other. Each being see-through would add up to
+ * a solid window again, so what a solid layer hides anyway is left out.
+ */
+static bool is_hidden(const struct parts *parts, int index) {
+    const struct part *part = &parts->list[index];
+    for (int i = index + 1; i < parts->count; i++) {
+        const struct part *above = &parts->list[i];
+        struct wlr_box shared;
+        if (!above->menu && is_solid(above) &&
+            wlr_box_intersection(&shared, &part->box, &above->box) &&
+            (double)shared.width * shared.height > 0.9 * part->box.width * part->box.height) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Vapor's own windows have no background, so only other apps are made see-through. */
+static double window_opacity(const struct window *window) {
+    static const char own[] = "org.shadowvapor.";
+    const char *id = window_app_id(window);
+    if (window->server->solid || window->fullscreen ||
+        (id && strncmp(id, own, sizeof(own) - 1) == 0)) {
+        return 1;
+    }
+    /* A dialog lies on top of its app, where the text underneath would shine through. */
+    return window->parent ? fmax(0.94, window->server->config.opacity)
+                          : window->server->config.opacity;
+}
+
+static void fade(struct window *window, double dim) {
+    double opacity = window_opacity(window);
+    struct parts parts = {0};
+    wlr_scene_node_for_each_buffer(&window->live->node, add_part, &parts);
+    for (int i = 0; i < parts.count; i++) {
+        const struct part *part = &parts.list[i];
+        double alpha = part->menu ? 1 : opacity;
+        if (!part->menu && opacity < 1 && is_hidden(&parts, i)) {
+            alpha = 0.002; /* not nothing, or the app is told that nobody sees it */
+        }
+        wlr_scene_buffer_set_opacity(part->buffer, (float)(alpha * dim));
+    }
+}
+
+/* After the opacity changed. Windows in the distance follow within a second. */
+void stack_fade(struct server *server) {
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) { window->dirty = true; }
+    output_schedule_all(server);
 }
 
 static void make_ghost(struct window *window) {
     struct wlr_scene_tree *old = window->ghost;
     window->ghost = wlr_scene_tree_create(window->server->layers[LAYER_WINDOWS]);
     window->ghost->node.data = window;
+    wlr_scene_node_set_enabled(&window->live->node, true);
+    fade(window, 1);
     copy_pieces(window->live, window->ghost, 0, 0);
     if (old) {
         wlr_scene_node_place_above(&window->ghost->node, &old->node);
@@ -139,10 +232,6 @@ static void show_live(struct window *window) {
     }
     wlr_scene_node_set_position(&window->live->node, window->box.x, window->box.y);
     wlr_scene_node_set_enabled(&window->live->node, true);
-}
-
-static void set_opacity(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
-    wlr_scene_buffer_set_opacity(buffer, *(const float *)data);
 }
 
 static bool is_live(struct window *window) {
@@ -170,7 +259,7 @@ static void move_to(struct window *window, struct pose target) {
 /* Moves every window one step. Returns whether anything is still moving. */
 bool stack_animate(struct server *server) {
     bool moving = false;
-    const float dim = server->focused_layer && server->focused_layer == server->console ? 0.45F : 1;
+    const double dim = server->focused_layer && server->focused_layer == server->console ? 0.45 : 1;
     struct window *window;
     wl_list_for_each(window, &server->windows, link) {
         if (window->moving) {
@@ -193,7 +282,7 @@ bool stack_animate(struct server *server) {
             }
         }
         if (!window->ghost) {
-            wlr_scene_node_for_each_buffer(&window->live->node, set_opacity, (void *)&dim);
+            fade(window, dim);
         }
     }
     return moving;

@@ -30,6 +30,24 @@ endforeach
 executable('vapor',
   ['src/main.c', 'src/output.c', 'src/input.c', 'src/window.c', 'src/stack.c', 'src/layer.c',
    'src/lock.c', 'src/ipc.c', 'src/ime.c', 'src/config.c', headers],
-  dependencies: [wayland, dependency('wlroots-0.19'), dependency('xkbcommon'),
+  dependencies: [wayland, dependency('wlroots-0.19'), dependency('pixman-1'), dependency('xkbcommon'),
     dependency('libinput'), dependency('xcb'), cc.find_library('m')],
+  install: true)
+
+# The moving background is a program of its own, so it can never stop the desktop.
+sky_files = []
+foreach file : [
+  xml / 'stable/viewporter/viewporter.xml',
+  xml / 'stable/xdg-shell/xdg-shell.xml',
+  'protocols/wlr-layer-shell-unstable-v1.xml',
+]
+  sky_files += custom_target(input: file, output: '@BASENAME@-client.h',
+    command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+  sky_files += custom_target(input: file, output: '@BASENAME@-code.c',
+    command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+endforeach
+
+executable('vapor-sky', ['sky/sky.c', sky_files],
+  dependencies: [dependency('wayland-client'), dependency('wayland-egl'), dependency('egl'),
+    dependency('glesv2'), cc.find_library('m')],
   install: true)

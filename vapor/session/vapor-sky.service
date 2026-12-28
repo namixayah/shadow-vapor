@@ -1,0 +1,13 @@
+[Unit]
+Description=Vapor's moving background
+PartOf=graphical-session.target
+ConditionPathExists=!%E/vapor/still-background
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+ExecStart=/usr/local/bin/vapor-sky
+Restart=on-failure
+RestartSec=2
+Nice=5
+Slice=session.slice

@@ -4,5 +4,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from vaporshell.apps import main
+from vaporshell.terminal import Shell
 
-sys.exit(main("shell"))
+sys.exit(main(Shell))

@@ -25,8 +25,14 @@ curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh 
 Restart, type your password, and Vapor starts. The Desktop button on the login screen has your other desktops.
 
 - One window is in front. When a new one opens, older ones shrink into the background.
+- Apps are see-through, and the city behind them moves. Change both in Settings, Screen.
+  `Windows+Shift+O` makes apps solid, and see-through again.
 - Press the Windows key to type a command or search. Each word is explained as you type.
 - The mouse is off while you type and in the terminal. Touch still works.
+- **Terminal:** tabs, splits, find, links and text size. Ctrl+Shift+P lists everything.
+- **Files:** a text file manager for the keyboard that also takes clicks and touch. It copies, moves,
+  renames, zips, searches, undoes and has a trash. Press `m` for all keys. `vapor-browse` runs it in any terminal.
+- **Settings, Updates** shows what is new in Vapor and Ubuntu and installs it. `vapor-update` does the same.
 - Settings, Wi-Fi, Bluetooth, sound and power are panels for the keyboard: arrows, Enter, Esc.
 - Wi-Fi covers open, OWE, WPA2 and WPA3 networks, and work or school networks (PEAP, TTLS, TLS, PWD).
 - Your settings are in `~/.config/vapor/vapor.conf`. The log is `~/.local/state/vapor.log`.
