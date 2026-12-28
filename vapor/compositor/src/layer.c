@@ -57,6 +57,9 @@ void layer_screens_changed(struct server *server) {
         if (layer->output && !output_in_use(layer->output)) {
             layer->output = NULL;
         }
+        if (!layer->output) {
+            layer->surface->output = NULL;
+        }
         if (layer->anywhere && middle && layer->output != middle) {
             layer->output = middle;
             layer->surface->output = middle->wlr_output;

@@ -32,7 +32,7 @@ executable('vapor',
    'src/lock.c', 'src/ipc.c', 'src/ime.c', 'src/config.c', headers],
   dependencies: [wayland, dependency('wlroots-0.19'), dependency('pixman-1'), dependency('xkbcommon'),
     dependency('libinput'), dependency('xcb'), cc.find_library('m')],
-  install: true)
+  export_dynamic: true, install: true) # so that a crash is logged with names
 
 # The moving background is a program of its own, so it can never stop the desktop.
 sky_files = []

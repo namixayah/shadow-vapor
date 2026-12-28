@@ -17,11 +17,16 @@ for screen in /sys/class/drm/card*-*; do
   [ "$(cat "$screen/status" 2>/dev/null)" = connected ] && echo "${screen##*/}: connected, $(cat "$screen/enabled"), $(head -n 1 "$screen/modes")"
 done
 
+part "Power"
+for supply in /sys/class/power_supply/*; do
+  [ -e "$supply/type" ] && echo "${supply##*/}: $(cat "$supply/type") $(cat "$supply/status" "$supply/online" 2>/dev/null | tr '\n' ' ')"
+done
+
 part "Login screen program"
 basename "$(readlink -f /etc/systemd/system/display-manager.service 2>/dev/null)"
 [ -r /etc/greetd/shadow-vapor/failed ] && tail -n 15 /etc/greetd/shadow-vapor/failed
 
-for log in "$state/vapor.log.old" "$state/vapor.log"; do
+for log in "$state/vapor-crash.log" "$state/vapor.log.old" "$state/vapor.log"; do
   [ -r "$log" ] || continue
   part "$log ($(date -r "$log" '+%a %H:%M'))"
   if [ "$(wc -l <"$log")" -gt 110 ]; then head -n 60 "$log"; echo ...; tail -n 50 "$log"; else cat "$log"; fi
