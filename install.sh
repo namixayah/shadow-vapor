@@ -230,7 +230,7 @@ build_quickshell() {
 }
 
 fonts() {
-  sudo install -Dm644 -t /usr/local/share/fonts/shadow-vapor "$here"/fonts/*.ttf
+  sudo install -Dm644 -t /usr/local/share/fonts/shadow-vapor "$here"/fonts/*.ttf "$here/vapor/shell/art/MPLUS1Code.ttf"
   sudo fc-cache -f /usr/local/share/fonts/shadow-vapor
 }
 
@@ -462,6 +462,7 @@ login_files() {
   fonts
   sudo mkdir -p /etc/greetd/shadow-vapor
   shell_into sudo /etc/greetd/shadow-vapor/shell
+  sudo install -m644 "$here/vapor/shell/art/city.jpg" /etc/greetd/shadow-vapor/shell/
   sudo install -m644 "$here/greetd/niri.kdl" /etc/greetd/shadow-vapor/niri.kdl
   niri validate -c /etc/greetd/shadow-vapor/niri.kdl
   keep sudo /etc/greetd/config.toml
@@ -556,12 +557,15 @@ boot() {
 }
 startup_files() {
   local theme=/usr/share/plymouth/themes/shadow-vapor
+  # An older look can have files that this one does not.
+  sudo rm -rf "$theme"
   sudo mkdir -p "$theme"
   sudo install -m644 "$here"/plymouth/shadow-vapor/* "$theme/"
   sudo update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$theme/shadow-vapor.plymouth" 50
   sudo update-alternatives --set default.plymouth "$theme/shadow-vapor.plymouth"
 }
 menu_files() {
+  sudo rm -rf /boot/grub/themes/shadow-vapor
   sudo mkdir -p /boot/grub/themes/shadow-vapor /etc/default/grub.d
   sudo install -m644 "$here"/grub/shadow-vapor/* /boot/grub/themes/shadow-vapor/
   sudo install -m644 "$here/grub/shadow-vapor.cfg" /etc/default/grub.d/shadow-vapor.cfg

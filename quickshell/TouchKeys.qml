@@ -5,6 +5,13 @@ import QtQuick
 Item {
     id: root
     property string sheet: "small"     // small, big or signs
+    property string family: "Kagezakura Mono"
+    property color accent: "#F4B9CB"
+    property color letter: "#ffffff"
+    property color keyFill: "#CC120C10"
+    property color keyLine: "#ffffff"
+    property color otherLine: "#C2B2BA"
+    property real cut: 12
     signal typed(string text)
     signal erased
     signal entered
@@ -58,13 +65,13 @@ Item {
             readonly property bool lit: Object.values(root.held).includes(index) || (key.act === "shift" && root.sheet === "big") || (key.act === "signs" && root.sheet === "signs")
             x: key.x; y: key.row * (root.rowHeight + root.gap)
             width: key.w; height: root.rowHeight
-            cut: 12
+            cut: root.cut
             flip: index % 2 === 0
-            fill: lit ? "#F4B9CB" : "#CC120C10"
-            line: lit ? "#F4B9CB" : key.act === "type" ? "#ffffff" : "#C2B2BA"
+            fill: lit ? root.accent : root.keyFill
+            line: lit ? root.accent : key.act === "type" ? root.keyLine : root.otherLine
             Accessible.role: Accessible.Button
             Accessible.name: key.text
-            Label { anchors.fill: parent; horizontalAlignment: Text.AlignHCenter; text: cap.key.text; font.pixelSize: cap.key.act === "type" ? 22 : 16; color: cap.lit ? "#120C10" : "#ffffff" }
+            Label { anchors.fill: parent; horizontalAlignment: Text.AlignHCenter; text: cap.key.text; font.pixelSize: cap.key.act === "type" ? 22 : 16; font.family: root.family; color: cap.lit ? "#120C10" : root.letter }
         }
     }
     // One area for all keys, so two thumbs can type at once.

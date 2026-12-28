@@ -178,7 +178,7 @@ To open terminals without the wordmark, put `SHADOW_VAPOR_QUIET=1` near the top 
 | `foot/`, `terminal/` | terminal colors and the bash prompt |
 | `fonts/` | Kagezakura Cut (abstract) and Kagezakura Mono (readable) |
 | `wallpaper/` | the wallpaper, as SVG and 4K PNG |
-| `build/` | scripts that draw the fonts and pictures |
+| `build/` | scripts that draw the fonts and pictures: `boot.py` for the boot menu and startup screen |
 
 ## Different from the mockup
 

@@ -75,28 +75,28 @@ ShellRoot {
             WlrLayershell.layer: WlrLayer.Top
             WlrLayershell.keyboardFocus: main ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             WlrLayershell.namespace: "shadow-vapor-greeter"
-            color: "#0A0709"
+            color: "#01050a"
             // Tells login-guard that the login screen is really there.
             Timer {
                 interval: 500; repeat: true; running: win.main
                 onTriggered: if (win.backingWindowVisible) { running = false; Quickshell.execDetached(["touch", "/run/shadow-vapor/ready"]); }
             }
-            LoginView {
+            VaporLogin {
                 anchors.fill: parent
                 form: win.main
-                wallpaper: Qt.resolvedUrl("shadow-sakura.png")
+                picture: Qt.resolvedUrl("city.jpg")
                 time: Qt.formatDateTime(clock.date, "HH:mm")
                 date: Qt.formatDateTime(clock.date, "dddd d MMMM")
-                user: root.userName + (root.users.length > 1 ? " (click to change)" : "")
+                user: root.userName
                 message: root.message
                 busy: root.busy
                 buttons: [
+                    ...(root.users.length > 1 ? [{ text: "Change user", act: () => { root.user = (root.user + 1) % root.users.length; root.message = ""; } }] : []),
                     { text: "Desktop: " + root.sessions[root.session].name, act: () => root.session = (root.session + 1) % root.sessions.length },
                     { text: "Restart", act: () => Quickshell.execDetached(["systemctl", "reboot"]) },
                     { text: "Shut down", act: () => Quickshell.execDetached(["systemctl", "poweroff"]) }
                 ]
                 onSubmitted: password => root.submit(password)
-                onUserClicked: root.user = (root.user + 1) % Math.max(1, root.users.length)
                 onBusyChanged: if (!busy) clear()
             }
         }

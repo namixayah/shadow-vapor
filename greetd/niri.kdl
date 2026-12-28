@@ -19,7 +19,7 @@ gestures {
     }
 }
 layout {
-    background-color "#0a0709"
+    background-color "#01050a"
 }
 // When the login screen closes, niri closes too and greetd starts the desktop.
 spawn-sh-at-startup "qs -p /etc/greetd/shadow-vapor/shell/greeter.qml; niri msg action quit --skip-confirmation"

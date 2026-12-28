@@ -9,16 +9,18 @@ Item {
     BarView { id: bar; width: 1376; workspaces: [{ idx: 1, active: true }, { idx: 2, active: false }]; title: "Files" }
     KeysView { id: keys; y: 100 }
     LauncherView { id: menu; y: 160; apps: Array.from({ length: 30 }, (_, i) => ({ name: "App " + String(i).padStart(2, "0") })) }
-    LoginView { id: login; anchors.fill: parent; visible: false; time: "08:30"; date: "Saturday"; user: "sakura" }
+    LoginView { id: lock; anchors.fill: parent; visible: false; time: "08:30"; date: "Saturday"; user: "sakura" }
+    VaporLogin { id: vapor; anchors.fill: parent; visible: false; time: "08:30"; date: "Saturday"; user: "sakura" }
 
     SignalSpy { id: space; target: bar; signalName: "workspaceClicked" }
     SignalSpy { id: picked; target: keys; signalName: "picked" }
     SignalSpy { id: launched; target: menu; signalName: "launched" }
     SignalSpy { id: wanted; target: menu; signalName: "keyboardWanted" }
-    SignalSpy { id: submitted; target: login; signalName: "submitted" }
+    SignalSpy { id: submitted; signalName: "submitted" }
 
     TestCase {
         name: "Touch"
+        property Item login            // the screen that is being tested
         when: windowShown
 
         function find(item, test) {
@@ -74,8 +76,11 @@ Item {
             tryCompare(list, "moving", false, 8000);              // a tap on a moving list only stops it
             tap(list, 200, 90); compare(launched.count, 1);
         }
-        function test_4_login() {
-            menu.visible = keys.visible = bar.visible = false; login.visible = true;
+        function test_4_login_data() { return [{ tag: "niri lock", screen: lock }, { tag: "Vapor login", screen: vapor }]; }
+        function test_4_login(row) {
+            menu.visible = keys.visible = bar.visible = lock.visible = vapor.visible = false;
+            login = row.screen; login.visible = true;
+            submitted.target = login; submitted.clear();
             const field = find(login, i => i.echoMode !== undefined);
             tap(field); verify(login.typing, "keyboard did not open");
             const all = " !\"#$%&'()*+,-./0123456789:;<=>?@AZ[\\]^_`az{|}~";
@@ -92,6 +97,17 @@ Item {
             compare(Object.keys(p.held).length, 0);
             verify(login.children && pad().y > field.mapToItem(login, 0, field.height).y, "keyboard covers the password field");
             key("Hide"); verify(!login.typing);
+        }
+        function test_5_change_desktop_by_keyboard() {
+            menu.visible = keys.visible = bar.visible = lock.visible = false; vapor.visible = true;
+            const names = ["Niri", "Vapor"];
+            let at = 0;
+            const show = () => vapor.buttons = [{ text: names[at], act: () => { at = 1 - at; show(); } }];
+            show(); vapor.clear();
+            keyClick(Qt.Key_Tab); keyClick(Qt.Key_Return); compare(vapor.buttons[0].text, "Vapor");
+            keyClick(Qt.Key_Return); compare(vapor.buttons[0].text, "Niri");
+            keyClick(Qt.Key_Escape); keyClick("a");
+            compare(find(vapor, i => i.echoMode !== undefined).text, "a");
         }
     }
 }
