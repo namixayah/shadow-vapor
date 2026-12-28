@@ -38,7 +38,7 @@ I
 chmod +x "$work/init/init"
 (cd "$work/init" && find . | cpio -o -H newc --quiet | gzip -1) >"$work/initrd"
 
-qemu-system-x86_64 -accel tcg,thread=multi -cpu max -smp 3 -m 1500 -nographic -no-reboot -nic none \
+qemu-system-x86_64 -accel tcg,thread=multi -cpu max -smp 2 -m 1500 -nographic -no-reboot -nic none \
     -kernel "$kernel"/boot/vmlinuz-* -initrd "$work/initrd" \
     -append "console=ttyS0 quiet panic=-1 ${WIFI_TEST_APPEND:-}" \
     -virtfs local,path=/,mount_tag=root,security_model=none,readonly=on,multidevs=remap \

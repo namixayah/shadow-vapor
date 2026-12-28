@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 
+from . import system
 from .network import (
     EAP,
     EAP192,
@@ -36,14 +37,14 @@ class Pages:
     def all(self):
         """(name, words to find it by, page) for the search line."""
         return [
-            ("Wi-Fi", "network internet wireless", self.wifi),
+            ("Wi-Fi", "network, internet, wireless", self.wifi),
             ("VPN", "private network", self.vpn),
-            ("Bluetooth", "headphones mouse", self.bluetooth_devices),
-            ("Sound", "volume speakers microphone", self.sound),
-            ("Screen", "display brightness monitor size", self.screen),
-            ("Power", "sleep restart shut down log out lock battery", self.power),
-            ("Notices", "notifications messages", self.notice_list),
-            ("Keys", "shortcuts help keyboard", self.keys),
+            ("Bluetooth", "headphones, mice, keyboards", self.bluetooth_devices),
+            ("Sound", "volume, speakers, microphone", self.sound),
+            ("Screen", "brightness, size, monitors", self.screen),
+            ("Power", "sleep, restart, shut down, lock", self.power),
+            ("Notices", "notifications you missed", self.notice_list),
+            ("Keys", "keyboard shortcuts, help", self.keys),
         ]
 
     def settings(self):
@@ -243,7 +244,9 @@ class Pages:
                 scale = output.get("scale", 1)
 
                 def resize(step, name=name, scale=scale):
-                    output_of("wlr-randr", "--output", name, "--scale", str(min(3, max(1, scale + step * 0.25))))
+                    size = min(3, max(1, scale + step * 0.25))
+                    output_of("wlr-randr", "--output", name, "--scale", str(size))
+                    system.save_size(name, size)
                     self.panel.refresh()
 
                 items.append(Item(f"Size of things on {name}", value=f"{scale * 100:.0f}%", change=resize))

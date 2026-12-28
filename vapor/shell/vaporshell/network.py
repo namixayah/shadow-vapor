@@ -296,6 +296,8 @@ class Networks:
         except NetworkError as error:
             done(str(error))
             return
+        # One try, so a wrong password is reported at once. A profile that works gets the usual retries.
+        profile.get_setting_connection().set_property("auth-retries", 1)
         old = network.saved
         path = network.access_point.get_path() if network.access_point else None
 
@@ -308,6 +310,10 @@ class Networks:
             new = active.get_connection()
 
             def joined(message):
+                if not message:
+                    general = new.get_setting_connection()
+                    general.set_property("auth-retries", -1)
+                    new.commit_changes_async(True, None, None)
                 # Keep whichever profile works: the new one, or the one from before.
                 loser = new if message else old
                 if loser:

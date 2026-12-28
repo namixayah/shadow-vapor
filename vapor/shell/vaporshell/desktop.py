@@ -20,7 +20,7 @@ from .notices import Notices
 from .pages import Pages
 from .panel import Field, Item, Panel
 from .search import Match, path_text
-from .system import GB, Battery, memory
+from .system import GB, Battery, memory, saved_sizes
 
 APP_ID = "org.shadowvapor.Desktop"
 SHELL_ID = "org.shadowvapor.Shell"
@@ -102,6 +102,9 @@ class Desktop(Gtk.Application):
                 window.get_child().set_content_fit(Gtk.ContentFit.COVER)
                 window.present()
                 self._backgrounds[monitor] = window
+                size = saved_sizes().get(monitor.get_connector())
+                if size:
+                    start(f"wlr-randr --output {shlex.quote(monitor.get_connector())} --scale {float(size)}")
                 monitor.connect("notify::geometry", lambda *_: self._arrange())
         if monitors:
             self.console.place(monitors[0].get_geometry().width)

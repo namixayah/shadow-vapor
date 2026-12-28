@@ -1,5 +1,6 @@
 """Facts about the computer: battery, memory and running programs."""
 
+import json
 import os
 import re
 from pathlib import Path
@@ -111,3 +112,19 @@ class Programs:
             out.append((pid, name, busy, size, mine))
         self._before = seen
         return sorted(out, key=lambda p: (-round(p[2]), -p[3]))
+
+
+_SIZES = Path(GLib.get_user_state_dir()) / "vapor" / "sizes.json"
+
+
+def saved_sizes():
+    """The size of things chosen for each screen, by the screen's name."""
+    try:
+        return json.loads(_SIZES.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_size(screen, size):
+    _SIZES.parent.mkdir(parents=True, exist_ok=True)
+    _SIZES.write_text(json.dumps({**saved_sizes(), screen: size}))

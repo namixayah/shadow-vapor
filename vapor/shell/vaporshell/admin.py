@@ -24,9 +24,10 @@ class AdminPrompt:
         Gio.bus_watch_name_on_connection(self._bus, _POLKIT, Gio.BusNameWatcherFlags.NONE, self._register, None)
 
     def _register(self, *_):
-        session = Polkit.UnixSession.new_for_process_sync(os.getpid(), None)
-        if not session:
-            return
+        try:
+            session = Polkit.UnixSession.new_for_process_sync(os.getpid(), None)
+        except GLib.Error:
+            return   # not a real login, so nothing can be allowed from here
         subject = ("unix-session", {"session-id": GLib.Variant("s", session.get_session_id())})
         locale = os.environ.get("LANG", "C")
         self._bus.call(_POLKIT, "/org/freedesktop/PolicyKit1/Authority", _POLKIT + ".Authority",
