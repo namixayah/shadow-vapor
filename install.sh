@@ -169,7 +169,12 @@ listed=0
 refresh_list() { if [ "$listed" = 0 ]; then sudo apt-get update; fi; }
 # Whether apt can install a package on this computer. The niri package source is run by the community, so
 # it may not have every processor and Ubuntu version.
-available() { apt-cache policy "$1" 2>/dev/null | grep -qE '^[[:space:]]*Candidate:[[:space:]]*[0-9]'; }
+available() {
+  local found
+  # In English whatever the computer's language is, and read to the end so that apt-cache never fails halfway.
+  found=$(LC_ALL=C LANGUAGE=C apt-cache policy "$1" 2>/dev/null) || return 1
+  [[ $found =~ Candidate:\ *[0-9] ]]
+}
 packaged() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
 
 build_from_source() {
@@ -486,7 +491,9 @@ vapor() {
   begin 5 "Installing Vapor"
   task "Updating the package list" refresh_list
   listed=1
-  if ! available libwlroots-0.19-dev; then die "Vapor needs Ubuntu 26.04, for its wlroots 0.19."; fi
+  # Ubuntu 26.04 and its RTX Spark image have wlroots 0.19 in "universe", which can be turned off.
+  if ! available libwlroots-0.19-dev; then task "Turning on Ubuntu's universe packages" vapor_universe; fi
+  if ! available libwlroots-0.19-dev; then vapor_no_wlroots; fi
   task "Installing what it is built with" apt_install meson ninja-build gcc pkgconf libwayland-dev wayland-protocols \
     libwlroots-0.19-dev libxkbcommon-dev libinput-dev libxcb1-dev libxcb-icccm4-dev
   task "Installing what it runs with" apt_install xwayland python3-gi python3-gi-cairo gir1.2-gtk-4.0 \
@@ -501,10 +508,27 @@ vapor() {
     "Your other desktops are still there. If Vapor does not start, choose one of them." \
     "What went wrong is then in ~/.local/state/vapor.log"
 }
+vapor_universe() {
+  command -v add-apt-repository >/dev/null || apt_install software-properties-common
+  sudo add-apt-repository -y universe
+  sudo apt-get update
+}
+vapor_no_wlroots() {
+  local system
+  # shellcheck source=/dev/null
+  system=$(. /etc/os-release && echo "$PRETTY_NAME")
+  printf '\n\n' >&2
+  if dpkg --compare-versions "$(. /etc/os-release && echo "$VERSION_ID")" lt 26.04; then
+    die "Vapor needs wlroots 0.19, which comes with Ubuntu 26.04. This is $system."
+  fi
+  echo "apt says this about wlroots:" >&2
+  { LC_ALL=C apt-cache policy libwlroots-0.19-dev; grep -E '^(Err|E|W):' "$log" || true; } >&2
+  die "apt could not find wlroots 0.19 on $system. Check that you are online, then run this again."
+}
 vapor_build() {
   local work code=0
   work=$(mktemp -d)
-  { meson setup "$work" "$here/vapor/compositor" --buildtype=release && ninja -C "$work" && "$work/vapor" --version &&
+  { meson setup "$work" "$here/vapor/compositor" --buildtype=release -Dwerror=false && ninja -C "$work" && "$work/vapor" --version &&
     sudo install -Dm755 "$work/vapor" /usr/local/bin/vapor; } || code=1
   rm -rf "$work"
   return "$code"
