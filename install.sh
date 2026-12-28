@@ -85,6 +85,7 @@ H
 # Keep the first original only, so running the installer twice is safe. The list
 # also remembers files that did not exist, so our own copy is never kept as yours.
 kept=${XDG_STATE_HOME:-$HOME/.local/state}/shadow-vapor/kept
+if [ "$(id -u)" != 0 ]; then mkdir -p "$(dirname "$kept")"; fi
 keep() { # keep [sudo] FILE
   local s=
   if [ "$1" = sudo ]; then s=sudo; shift; fi
@@ -265,10 +266,12 @@ terminal() {
   tell_new "$config/foot/foot.ini"
   ending "The terminal is ready. Open a new foot window to see it."
 }
+# Every step brings the command that updates and removes it.
+command_file() { install -Dm755 "$here/bin/shadow-vapor" "$HOME/.local/bin/shadow-vapor"; }
 terminal_files() {
   keep "$config/foot/foot.ini"
   settings_into "$here/foot/foot.ini" "$config/foot/foot.ini"
-  install -Dm755 "$here/bin/shadow-vapor" "$HOME/.local/bin/shadow-vapor"
+  command_file
   install -Dm644 "$here/terminal/shadow-vapor.bash" "$config/shadow-vapor/terminal.bash"
   unhook
   {
@@ -478,6 +481,7 @@ install_greetd() {
 }
 login_files() {
   fonts
+  command_file
   sudo mkdir -p /etc/greetd/shadow-vapor
   shell_into sudo /etc/greetd/shadow-vapor/shell
   sudo install -m644 "$here/vapor/shell/art/city.jpg" /etc/greetd/shadow-vapor/shell/
@@ -501,6 +505,8 @@ login_switch() {
 
 # Vapor: its own compositor, built here from this folder, and the shell that goes with it.
 vapor() {
+  # Wanted even if it stops halfway, so that "update" finishes it and "remove" cleans it up.
+  remember vapor
   begin 6 "Installing Vapor"
   task "Updating the package list" refresh_list
   listed=1
@@ -517,7 +523,6 @@ vapor() {
   task "Building the compositor" vapor_build
   task "Copying the desktop" vapor_files
   task "Checking that the desktop can start" vapor_check
-  remember vapor
   ending "Vapor is installed. Log out, choose Vapor on the login screen, and sign in." \
     "Your other desktops are still there. If Vapor does not start, choose one of them." \
     "What went wrong is then in ~/.local/state/vapor.log"
@@ -573,6 +578,7 @@ vapor_tools="vapor-shell vapor-term vapor-files vapor-system vapor-lock"
 vapor_units="vapor-session.target vapor-shell.service vapor-idle.service"
 vapor_files() {
   local name from=$here/vapor
+  command_file
   sudo rm -rf /usr/local/lib/vapor
   sudo mkdir -p /usr/local/lib/vapor
   sudo cp -r "$from/shell/bin" "$from/shell/vaporshell" "$from/shell/art" /usr/local/lib/vapor/
