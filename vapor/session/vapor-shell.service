@@ -1,0 +1,9 @@
+[Unit]
+Description=Vapor bar, command line and panels
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/vapor-shell
+Restart=always
+RestartSec=1
+Slice=session.slice

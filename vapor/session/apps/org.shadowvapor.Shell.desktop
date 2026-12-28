@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Shell
+Comment=A terminal
+Exec=vapor-term
+Categories=System;TerminalEmulator;
+OnlyShowIn=vapor;

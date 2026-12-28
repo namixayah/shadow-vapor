@@ -1,0 +1,436 @@
+#include <math.h>
+#include <stdlib.h>
+#include <time.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_scene.h>
+
+#include "vapor.h"
+
+#define MOVE_MS 450
+#define GHOST_REFRESH_MS 1000
+
+/* Where one buffer of a window sits inside the window, at full size. */
+struct piece {
+    int x, y, width, height;
+    struct wl_listener destroy;
+};
+
+static const double depth_scale[] = {1, 0.4, 0.26, 0.17, 0.11, 0.08};
+static const double depth_alpha[] = {1, 1, 0.75, 0.5, 0.35, 0.25};
+#define DEPTHS ((int)(sizeof(depth_scale) / sizeof(*depth_scale)))
+
+static struct window *root_of(struct window *window) {
+    while (window->parent) {
+        window = window->parent;
+    }
+    return window;
+}
+
+struct window *stack_front(struct server *server) {
+    if (wl_list_empty(&server->windows)) {
+        return NULL;
+    }
+    struct window *top = wl_container_of(server->windows.next, top, link);
+    return root_of(top);
+}
+
+struct window *stack_find(struct server *server, uint32_t id) {
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) {
+        if (window->id == id) {
+            return window;
+        }
+    }
+    return NULL;
+}
+
+/* The space for the front window. The street that older windows sink into is on its left. */
+struct wlr_box stack_front_box(struct server *server, bool fullscreen) {
+    struct output *output = output_main(server);
+    if (!output) {
+        return (struct wlr_box){.width = 960, .height = 600};
+    }
+    if (fullscreen) {
+        return output->full;
+    }
+    struct wlr_box room = output->usable;
+    int street = room.width < 1000 ? 0 : (int)(room.width * 0.3);
+    return (struct wlr_box){
+        .x = room.x + street + 16,
+        .y = room.y + 12,
+        .width = room.width - street - 32,
+        .height = room.height - 24,
+    };
+}
+
+static void destroy_piece(struct wl_listener *listener, void *data) {
+    struct piece *piece = wl_container_of(listener, piece, destroy);
+    wl_list_remove(&piece->destroy.link);
+    free(piece);
+}
+
+static void copy_pieces(struct wlr_scene_tree *from, struct wlr_scene_tree *to, int x, int y) {
+    struct wlr_scene_node *node;
+    wl_list_for_each(node, &from->children, link) {
+        if (!node->enabled) {
+            continue;
+        }
+        if (node->type == WLR_SCENE_NODE_TREE) {
+            copy_pieces(wlr_scene_tree_from_node(node), to, x + node->x, y + node->y);
+            continue;
+        }
+        if (node->type != WLR_SCENE_NODE_BUFFER) {
+            continue;
+        }
+        struct wlr_scene_buffer *source = wlr_scene_buffer_from_node(node);
+        struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(source);
+        if (!surface || !surface->surface->buffer) {
+            continue;
+        }
+        struct wlr_scene_buffer *copy =
+            wlr_scene_buffer_create(to, &surface->surface->buffer->base);
+        struct piece *piece = calloc(1, sizeof(*piece));
+        piece->x = x + node->x;
+        piece->y = y + node->y;
+        piece->width = source->dst_width;
+        piece->height = source->dst_height;
+        copy->node.data = piece;
+        listen_to(&copy->node.events.destroy, &piece->destroy, destroy_piece);
+        wlr_scene_buffer_set_source_box(copy, &source->src_box);
+        wlr_scene_buffer_set_transform(copy, source->transform);
+    }
+}
+
+static void pose_ghost(struct window *window) {
+    struct pose now = window->now;
+    wlr_scene_node_set_position(&window->ghost->node, (int)round(now.x), (int)round(now.y));
+    struct wlr_scene_node *node;
+    wl_list_for_each(node, &window->ghost->children, link) {
+        const struct piece *piece = node->data;
+        struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+        wlr_scene_node_set_position(node, (int)round(piece->x * now.scale),
+                                    (int)round(piece->y * now.scale));
+        wlr_scene_buffer_set_dest_size(buffer, (int)fmax(1, round(piece->width * now.scale)),
+                                       (int)fmax(1, round(piece->height * now.scale)));
+        wlr_scene_buffer_set_opacity(buffer, (float)now.alpha);
+    }
+}
+
+static void make_ghost(struct window *window) {
+    struct wlr_scene_tree *old = window->ghost;
+    window->ghost = wlr_scene_tree_create(window->server->layers[LAYER_WINDOWS]);
+    window->ghost->node.data = window;
+    copy_pieces(window->live, window->ghost, 0, 0);
+    if (old) {
+        wlr_scene_node_place_above(&window->ghost->node, &old->node);
+        wlr_scene_node_destroy(&old->node);
+    }
+    wlr_scene_node_set_enabled(&window->live->node, false);
+    window->dirty = false;
+    pose_ghost(window);
+}
+
+static void show_live(struct window *window) {
+    if (window->ghost) {
+        wlr_scene_node_destroy(&window->ghost->node);
+        window->ghost = NULL;
+    }
+    wlr_scene_node_set_position(&window->live->node, window->box.x, window->box.y);
+    wlr_scene_node_set_enabled(&window->live->node, true);
+}
+
+static void set_opacity(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+    wlr_scene_buffer_set_opacity(buffer, *(const float *)data);
+}
+
+static bool is_live(struct window *window) {
+    return !window->server->overview && root_of(window) == stack_front(window->server);
+}
+
+static bool same_pose(struct pose a, struct pose b) {
+    return fabs(a.x - b.x) < 0.5 && fabs(a.y - b.y) < 0.5 && fabs(a.scale - b.scale) < 0.001 &&
+           fabs(a.alpha - b.alpha) < 0.001;
+}
+
+static void move_to(struct window *window, struct pose target) {
+    if (same_pose(window->to, target)) {
+        return;
+    }
+    window->from = window->now;
+    window->to = target;
+    window->moved_at = now_ms();
+    window->moving = true;
+    if (!window->ghost) {
+        make_ghost(window);
+    }
+}
+
+/* Moves every window one step. Returns whether anything is still moving. */
+bool stack_animate(struct server *server) {
+    bool moving = false;
+    const float dim = server->focused_layer && server->focused_layer == server->console ? 0.45F : 1;
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) {
+        if (window->moving) {
+            double t = fmin(1, (now_ms() - window->moved_at) / (double)MOVE_MS);
+            double ease = 1 - pow(1 - t, 3);
+            struct pose a = window->from;
+            struct pose b = window->to;
+            window->now = (struct pose){
+                a.x + (b.x - a.x) * ease,
+                a.y + (b.y - a.y) * ease,
+                a.scale + (b.scale - a.scale) * ease,
+                a.alpha + (b.alpha - a.alpha) * ease,
+            };
+            window->moving = t < 1;
+            moving = moving || window->moving;
+            pose_ghost(window);
+            if (!window->moving && is_live(window)) {
+                show_live(window);
+                input_refresh_pointer(server);
+            }
+        }
+        if (!window->ghost) {
+            wlr_scene_node_for_each_buffer(&window->live->node, set_opacity, (void *)&dim);
+        }
+    }
+    return moving;
+}
+
+static void send_frame_done(struct wlr_surface *surface, int x, int y, void *data) {
+    wlr_surface_send_frame_done(surface, data);
+}
+
+/* Windows in the distance draw once a second, which keeps them alive but idle. */
+int stack_refresh_ghosts(void *data) {
+    struct server *server = data;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) {
+        if (!window->ghost || window->moving) {
+            continue;
+        }
+        if (window->dirty) {
+            make_ghost(window);
+        }
+        wlr_surface_for_each_surface(window_surface(window), send_frame_done, &now);
+    }
+    wl_event_source_timer_update(server->ghost_timer, GHOST_REFRESH_MS);
+    return 0;
+}
+
+static struct pose overview_pose(struct server *server, struct wlr_box box, int index, int count) {
+    struct wlr_box room = output_main(server)->usable;
+    int columns = count <= 2 ? (count < 1 ? 1 : count) : count <= 4 ? 2 : 3;
+    int rows = (count + columns - 1) / columns;
+    int column = index % columns;
+    int row = index / columns;
+    double cell_w = (double)room.width / columns;
+    double cell_h = (double)room.height / rows;
+    double scale = fmin(1, fmin(cell_w * 0.92 / box.width, cell_h * 0.92 / box.height));
+    return (struct pose){
+        .x = room.x + cell_w * column + (cell_w - box.width * scale) / 2,
+        .y = room.y + cell_h * row + (cell_h - box.height * scale) / 2,
+        .scale = scale,
+        .alpha = 1,
+    };
+}
+
+/* Older windows sink down the street: each one smaller, higher and fainter than the last. */
+static struct pose distant_pose(struct server *server, struct wlr_box box, int depth) {
+    struct wlr_box room = output_main(server)->usable;
+    struct wlr_box front = stack_front_box(server, false);
+    int d = depth < DEPTHS ? depth : DEPTHS - 1;
+    double total = 0;
+    for (int i = 1; i < DEPTHS; i++) {
+        total += depth_scale[i];
+    }
+    double street = front.x - room.x;
+    double fit = fmin(1, (room.height - 60) / (total * front.height + 9 * DEPTHS));
+    double y = room.y + room.height - 16;
+    for (int i = 1; i <= d; i++) {
+        y -= depth_scale[i] * fit * front.height + 9;
+    }
+    double scale = depth_scale[d] * fit * fmin(1, front.height / (double)box.height);
+    return (struct pose){
+        .x = room.x + fmax(8, street / 2 - box.width * scale / 2),
+        .y = y,
+        .scale = scale,
+        .alpha = depth < DEPTHS && street > 0 ? depth_alpha[d] : 0,
+    };
+}
+
+void stack_arrange(struct server *server) {
+    if (!output_main(server)) {
+        return;
+    }
+    struct window *front = stack_front(server);
+    struct window *window;
+    int count = 0;
+    wl_list_for_each(window, &server->windows, link) { count += window->parent ? 0 : 1; }
+
+    int depth = 0;
+    wl_list_for_each(window, &server->windows, link) {
+        if (window->parent) {
+            continue;
+        }
+        window_configure(window, stack_front_box(server, window->fullscreen));
+        struct pose pose = {window->box.x, window->box.y, 1, 1};
+        if (server->overview) {
+            pose = overview_pose(server, window->box, depth, count);
+        } else if (window != front) {
+            pose = distant_pose(server, window->box, depth);
+        }
+        depth++;
+        move_to(window, pose);
+    }
+
+    wl_list_for_each(window, &server->windows, link) {
+        if (!window->parent) {
+            continue;
+        }
+        struct wlr_box over = root_of(window)->box;
+        struct wlr_box size = window_geometry(window);
+        struct wlr_box box = {over.x + (over.width - size.width) / 2,
+                              over.y + (over.height - size.height) / 2, size.width, size.height};
+        if (window->x11) {
+            window_configure(window, box);
+        }
+        window->box = box;
+        move_to(window, (struct pose){box.x, box.y, 1, is_live(window) ? 1 : 0});
+        if (!window->moving) {
+            show_live(window);
+            wlr_scene_node_set_enabled(&window->live->node, is_live(window));
+        }
+    }
+
+    struct wlr_scene_tree *layer =
+        server->layers[front && front->fullscreen && !server->overview ? LAYER_FULLSCREEN
+                                                                       : LAYER_WINDOWS];
+    wl_list_for_each_reverse(window, &server->windows, link) {
+        struct wlr_scene_tree *home = is_live(window) ? layer : server->layers[LAYER_WINDOWS];
+        wlr_scene_node_reparent(&window->live->node, home);
+        wlr_scene_node_raise_to_top(&window->live->node);
+        if (window->ghost) {
+            wlr_scene_node_reparent(&window->ghost->node, home);
+            wlr_scene_node_raise_to_top(&window->ghost->node);
+        }
+    }
+    output_schedule_all(server);
+}
+
+void stack_focus(struct server *server) {
+    if (server->locked) {
+        lock_focus(server);
+        return;
+    }
+    struct window *top = NULL;
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) {
+        top = top ? top : window;
+        window_set_active(window, window == top && !server->focused_layer);
+    }
+    if (server->focused_layer) {
+        input_focus_surface(server, server->focused_layer->surface->surface);
+    } else {
+        input_focus_surface(server, top && !server->overview ? window_surface(top) : NULL);
+    }
+    input_update_mode(server);
+    ipc_changed(server);
+}
+
+static void to_front(struct window *window) {
+    struct server *server = window->server;
+    struct window *root = root_of(window);
+    struct wl_list family;
+    wl_list_init(&family);
+    struct window *other, *next;
+    wl_list_for_each_safe(other, next, &server->windows, link) {
+        if (root_of(other) == root) {
+            wl_list_remove(&other->link);
+            wl_list_insert(family.prev, &other->link);
+        }
+    }
+    wl_list_insert_list(&server->windows, &family);
+    if (window != root) {
+        wl_list_remove(&window->link);
+        wl_list_insert(&server->windows, &window->link);
+    }
+}
+
+void stack_raise(struct window *window) {
+    struct server *server = window->server;
+    to_front(window);
+    server->overview = false;
+    if (!layer_holds_keys(server)) {
+        server->focused_layer = NULL;
+    }
+    stack_arrange(server);
+    stack_focus(server);
+}
+
+void stack_add(struct window *window) {
+    struct server *server = window->server;
+    struct wlr_box box = stack_front_box(server, window->fullscreen);
+    window->now = (struct pose){box.x - box.width * 0.04, box.y - box.height * 0.04, 1.08, 0};
+    window->to = (struct pose){0};
+    wl_list_insert(&server->windows, &window->link);
+    stack_raise(window);
+}
+
+void stack_remove(struct window *window) {
+    struct server *server = window->server;
+    wl_list_remove(&window->link);
+    struct window *other;
+    wl_list_for_each(other, &server->windows, link) {
+        if (other->parent == window) {
+            other->parent = window->parent;
+        }
+    }
+    if (window->ghost) {
+        wlr_scene_node_destroy(&window->ghost->node);
+        window->ghost = NULL;
+    }
+    window->moving = false;
+    stack_arrange(server);
+    stack_focus(server);
+}
+
+/* Forwards is the window used last, backwards the one that has waited longest. */
+void stack_cycle(struct server *server, bool backwards) {
+    struct window *front = stack_front(server);
+    struct window *next = NULL;
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) {
+        if (window->parent || window == front) {
+            continue;
+        }
+        next = window;
+        if (!backwards) {
+            break;
+        }
+    }
+    if (next) {
+        stack_raise(next);
+    }
+}
+
+void stack_set_overview(struct server *server, bool on) {
+    if (server->locked || layer_holds_keys(server)) {
+        return;
+    }
+    server->overview = on && !wl_list_empty(&server->windows);
+    server->focused_layer = NULL;
+    stack_arrange(server);
+    stack_focus(server);
+}
+
+void stack_toggle_fullscreen(struct server *server) {
+    struct window *front = stack_front(server);
+    if (front) {
+        window_set_fullscreen(front, !front->fullscreen);
+    }
+}

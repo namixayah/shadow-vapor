@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Your folders
+Exec=vapor-files %f
+Categories=System;FileManager;
+OnlyShowIn=vapor;
+MimeType=inode/directory;

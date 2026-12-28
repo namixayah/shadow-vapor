@@ -10,6 +10,29 @@ wallpaper and two custom typefaces.
 | --- | --- | --- |
 | ![](docs/boot.png) | ![](docs/startup.png) | ![](docs/login.png) |
 
+## Vapor: the new desktop
+
+Vapor does not use niri. It has its own Wayland compositor, written in C with
+[wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19, and its own bar, command line,
+panels, terminal, file viewer and lock screen. It installs next to the niri desktop. It has only
+been tested on simulated screens and Wi-Fi so far, not on a real laptop.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- vapor
+```
+
+Log out and choose Vapor on the login screen.
+
+- One window is in front. When a new one opens, older ones shrink into the background.
+- Press the Windows key to type a command or search. Each word is explained as you type.
+- The mouse is off while you type and in the terminal. Touch still works.
+- Settings, Wi-Fi, Bluetooth, sound and power are panels for the keyboard: arrows, Enter, Esc.
+- Wi-Fi covers open, OWE, WPA2 and WPA3 networks, and work or school networks (PEAP, TTLS, TLS, PWD).
+- Your settings are in `~/.config/vapor/vapor.conf`. The log is `~/.local/state/vapor.log`.
+
+`vapor/tests` has the checks: `python3 vapor/tests/test_text.py` needs nothing else, and
+`wifi-vm.sh` signs in to real access points on simulated radios.
+
 ## Install
 
 You need Ubuntu 26.04 or newer, on an Intel, AMD or Arm computer.
@@ -164,6 +187,7 @@ instead of cut corners and a letter in the corner. Everything else follows it.
 
 ## License
 
+- `vapor/shell/art/MPLUS1Code.ttf` (M PLUS 1 Code): SIL Open Font License, in `vapor/shell/art/OFL.txt`.
 - Code, themes and wallpaper: [MIT](LICENSE).
 - The two typefaces in `fonts/`: [SIL Open Font License 1.1](fonts/OFL.txt).
 - `niri/config.kdl`: GPL-3.0-or-later, because its key list comes from
