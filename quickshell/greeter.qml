@@ -40,7 +40,8 @@ ShellRoot {
         stdout: StdioCollector {
             onStreamFinished: {
                 const found = text.trim().split("\n").map(l => l.split("\t")).filter(l => l[1]).map(l => ({ name: l[0], command: l[1].split(" ").filter(a => a && !a.startsWith("%")), desktops: l[2] || "" }));
-                found.sort((a, b) => (b.name === "Niri") - (a.name === "Niri"));
+                const first = ["Vapor", "Niri"], rank = s => (first.indexOf(s.name) + 3) % 3;
+                found.sort((a, b) => rank(a) - rank(b));
                 if (found.length) root.sessions = found;
             }
         }
