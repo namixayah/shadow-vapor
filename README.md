@@ -13,7 +13,7 @@ wallpaper and two custom typefaces.
 ## Vapor: the new desktop
 
 Vapor does not use niri. It has its own Wayland compositor, written in C with
-[wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19, and its own bar, command line,
+[wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19 or 0.20, and its own bar, command line,
 panels, terminal, file viewer and lock screen. It installs next to the desktops you have,
 together with the matching login and boot screens. The login screen is still drawn by niri.
 Vapor has only been tested on simulated screens and Wi-Fi so far.
@@ -22,22 +22,28 @@ Vapor has only been tested on simulated screens and Wi-Fi so far.
 curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash -s -- vapor
 ```
 
+The same line works on **Omarchy** 4 or newer, on Intel, AMD and Arm. Vapor and its login screen go next to
+Omarchy, which keeps its own startup screen. `shadow-vapor remove` brings Omarchy's login screen back.
+
 Restart, type your password, and Vapor starts. The Desktop button on the login screen has your other desktops.
 
-- One window is in front. When a new one opens, older ones shrink into the background.
+- Apps fill the screen, and one is in front. The others wait as **folders** on the background, which shine through
+  faintly. Alt+Tab switches, and Windows+Tab shows every window. Click a folder to open it when nothing covers it.
 - Apps are see-through, and the city behind them moves. Change both in Settings, Screen.
   `Windows+Shift+O` makes apps solid, and see-through again.
 - Press the Windows key to type a command or search. Each word is explained as you type.
-- **Maximize** with Windows+Up or the button in the top bar. Windows+Down puts the window back.
+- **Windows+Down** makes room for the command line, and once more turns the window into a folder too. Windows+Up
+  fills the screen again. The top bar has buttons for the same, and Windows+F hides the bar.
 - **Two screens:** each has its own windows. Windows+Left and Right go to the other one, with Shift they take the
   window along. Settings, Screen chooses their places and which one has the bar.
 - Type `settings`, or a page such as `settings wifi`, on the command line or in a terminal.
 - Settings, Default apps chooses what opens pictures, videos, web pages and the rest.
 - The mouse is off while you type and in the terminal. Touch still works.
+  **Windows+M** keeps the mouse on, for when something gets stuck. Press it again to go back.
 - **Terminal:** tabs, splits, find, links and text size. Ctrl+Shift+P lists everything.
 - **Files:** a text file manager for the keyboard that also takes clicks and touch. It copies, moves,
   renames, zips, searches, undoes and has a trash. Press `m` for all keys. `vapor-browse` runs it in any terminal.
-- **Settings, Updates** shows what is new in Vapor and Ubuntu and installs it. `vapor-update` does the same.
+- **Settings, Updates** shows what is new in Vapor and your system and installs it. `vapor-update` does the same.
 - Settings, Wi-Fi, Bluetooth, sound and power are panels for the keyboard: arrows, Enter, Esc.
 - Wi-Fi covers open, OWE, WPA2 and WPA3 networks, and work or school networks (PEAP, TTLS, TLS, PWD).
 - Your settings are in `~/.config/vapor/vapor.conf`. The log is `~/.local/state/vapor.log`.
@@ -48,7 +54,8 @@ Restart, type your password, and Vapor starts. The Desktop button on the login s
 
 ## Install
 
-You need Ubuntu 26.04 or newer, on an Intel, AMD or Arm computer.
+You need Ubuntu 26.04 or newer, on an Intel, AMD or Arm computer. On Omarchy, this installs
+[Vapor](#vapor-the-new-desktop) instead of the niri desktop described below.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/namixayah/shadow-vapor/main/get.sh | bash

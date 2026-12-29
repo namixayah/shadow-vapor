@@ -36,7 +36,7 @@ ShellRoot {
     // Every other installed desktop stays reachable from the Desktop button.
     Process {
         running: true
-        command: ["sh", "-c", "for f in /usr/share/wayland-sessions/*.desktop; do awk -F= '/^\\[/{s=$0} s==\"[Desktop Entry]\" && $1==\"Name\"{n=$2} s==\"[Desktop Entry]\" && $1==\"Exec\"{sub(/^Exec=/,\"\"); e=$0} s==\"[Desktop Entry]\" && $1==\"DesktopNames\"{d=$2} END{sub(/;$/,\"\",d); gsub(/;/,\":\",d); print n \"\\t\" e \"\\t\" d}' \"$f\"; done"]
+        command: ["sh", "-c", "for f in /usr/share/wayland-sessions/*.desktop /usr/local/share/wayland-sessions/*.desktop; do [ -e \"$f\" ] || continue; awk -F= '/^\\[/{s=$0} s==\"[Desktop Entry]\" && $1==\"Name\"{n=$2} s==\"[Desktop Entry]\" && $1==\"Exec\"{sub(/^Exec=/,\"\"); e=$0} s==\"[Desktop Entry]\" && $1==\"DesktopNames\"{d=$2} END{sub(/;$/,\"\",d); gsub(/;/,\":\",d); print n \"\\t\" e \"\\t\" d}' \"$f\"; done"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const found = text.trim().split("\n").map(l => l.split("\t")).filter(l => l[1]).map(l => ({ name: l[0], command: l[1].split(" ").filter(a => a && !a.startsWith("%")), desktops: l[2] || "" }));
@@ -58,7 +58,7 @@ ShellRoot {
         function onError(error) { if (root.busy) root.failed("Login is not available: " + error); }
         function onReadyToLaunch() {
             root.secret = "";
-            const s = root.sessions[root.session], env = ["XDG_SESSION_TYPE=wayland"];
+            const s = root.sessions[root.session], env = ["XDG_SESSION_TYPE=wayland", "XDG_SESSION_CLASS=user"];
             if (s.desktops) env.push("XDG_CURRENT_DESKTOP=" + s.desktops, "XDG_SESSION_DESKTOP=" + s.desktops.split(":")[0]);
             Greetd.launch(s.command, env);
         }

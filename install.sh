@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Shadow Vapor on Ubuntu 26.04 or newer. Run ./install.sh --help first.
+# Installs Shadow Vapor on Ubuntu 26.04 or newer, and Vapor on Omarchy. Run ./install.sh --help first.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -54,6 +54,16 @@ begin() { # begin COUNT TITLE
   sudo -n true 2>/dev/null || sudo -v
 }
 apt_install() { sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold "$@"; }
+# Omarchy is made from Arch, so programs come from pacman there.
+arch=0
+if command -v pacman >/dev/null && ! command -v apt-get >/dev/null; then arch=1; fi
+pacman_install() {
+  # Without fetching a new list: on Arch, new programs on top of old ones can break them.
+  sudo pacman -S --needed --noconfirm "$@" || {
+    echo "If a package was not found, update the computer first (omarchy update, or sudo pacman -Syu) and run this again."
+    return 1
+  }
+}
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
@@ -77,6 +87,9 @@ Or one at a time:
   --from-source   build niri and Quickshell from their source code instead of
                   adding the avengemedia/danklinux package source (a community
                   PPA, not run by Ubuntu). Takes much longer.
+
+On Omarchy only vapor, login, update, check and remove are there. Omarchy keeps
+its own startup screen.
 
 Files that would be overwritten are first copied to NAME.before-shadow-vapor.
 H
@@ -176,7 +189,10 @@ available() {
   found=$(LC_ALL=C LANGUAGE=C apt-cache policy "$1" 2>/dev/null) || return 1
   [[ $found =~ Candidate:\ *[0-9] ]]
 }
-packaged() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
+packaged() {
+  if [ "$arch" = 1 ]; then pacman -Qq "$1" >/dev/null 2>&1; return; fi
+  [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
+}
 
 build_from_source() {
   begin 5 "Building niri and Quickshell. This can take a long time"
@@ -356,6 +372,7 @@ session_entry() {
 
 # Looks for reasons why Niri is not on the login screen. Changes nothing.
 check() {
+  if [ "$arch" = 1 ]; then "$here/vapor/session/vapor-report"; return; fi
   local bad=0 manager conf version last
   good() { printf '  ok       %s\n' "$1"; }
   wrong() { bad=$((bad + 1)); printf '  PROBLEM  %s\n           %s\n' "$1" "$2"; }
@@ -449,7 +466,10 @@ apps_files() {
 }
 
 login() {
-  if ! command -v niri >/dev/null || ! command -v qs >/dev/null; then
+  if [ "$arch" = 1 ]; then
+    begin 1 "Installing what the login screen needs"
+    task "Installing niri and Quickshell" login_arch
+  elif ! command -v niri >/dev/null || ! command -v qs >/dev/null; then
     # The login screen is drawn by Quickshell on niri, also when the desktop is Vapor.
     begin 4 "Installing what the login screen needs"
     task "Updating the package list" refresh_list
@@ -471,7 +491,16 @@ login() {
     "If it does not appear within a minute, your old login screen comes back by itself."
 }
 
+login_arch() {
+  local need=(greetd qt6-wayland qt6-svg fontconfig)
+  # Omarchy has its own Quickshell, which must stay.
+  if ! command -v niri >/dev/null; then need+=(niri); fi
+  if ! command -v qs >/dev/null; then need+=(quickshell); fi
+  pacman_install "${need[@]}"
+  if [ -d /sys/module/nvidia ]; then nvidia_files; fi
+}
 install_greetd() {
+  if [ "$arch" = 1 ]; then return; fi
   # The package starts itself right away, which would cover your screen. Wait for the restart.
   if ! packaged greetd; then sudo systemctl mask --runtime greetd.service; fi
   local code=0
@@ -489,10 +518,12 @@ login_files() {
   niri validate -c /etc/greetd/shadow-vapor/niri.kdl
   keep sudo /etc/greetd/config.toml
   sudo install -m644 "$here/greetd/config.toml" /etc/greetd/config.toml
+  if [ "$arch" = 1 ]; then sudo sed -i 's/^vt = 7/vt = 1/; s/"_greetd"/"greeter"/' /etc/greetd/config.toml; fi
   sudo rm -f /etc/greetd/shadow-vapor/failed
   sudo install -Dm755 "$here/greetd/login-guard" /usr/local/lib/shadow-vapor/login-guard
   sudo install -m644 "$here/greetd/shadow-vapor-guard.service" "$here/greetd/shadow-vapor-old-login.service" /etc/systemd/system/
   sudo install -Dm644 "$here/greetd/greetd.service.conf" /etc/systemd/system/greetd.service.d/shadow-vapor.conf
+  if [ "$arch" = 1 ]; then sudo sed -i 's/-o _greetd/-o greeter/' /etc/systemd/system/greetd.service.d/shadow-vapor.conf; fi
 }
 login_switch() {
   local unit
@@ -507,6 +538,7 @@ login_switch() {
 vapor() {
   # Wanted even if it stops halfway, so that "update" finishes it and "remove" cleans it up.
   remember vapor
+  if [ "$arch" = 1 ]; then vapor_arch; return; fi
   begin 6 "Installing Vapor"
   task "Updating the package list" refresh_list
   listed=1
@@ -521,6 +553,26 @@ vapor() {
     pulseaudio-utils brightnessctl playerctl swayidle wlopm wlr-randr grim wl-clipboard fontconfig nano man-db \
     libglib2.0-bin udisks2 xdg-utils xdg-terminal-exec shared-mime-info loupe papers showtime gnome-text-editor file-roller \
     xdg-user-dirs xdg-desktop-portal-wlr xdg-desktop-portal-gtk gnome-keyring
+  vapor_finish
+}
+vapor_arch() {
+  begin 5 "Installing Vapor"
+  task "Installing what it is built with" pacman_install meson ninja gcc pkgconf wayland wayland-protocols wlroots0.20 \
+    libglvnd mesa pixman libxkbcommon libinput libxcb xcb-util-wm
+  task "Installing what it runs with" vapor_arch_programs
+  vapor_finish
+}
+vapor_arch_programs() {
+  local need=(xorg-xwayland python python-gobject python-cairo gtk4 gtk4-layer-shell vte4 libnm polkit networkmanager
+    nm-connection-editor networkmanager-openvpn bluez bluez-utils upower wireplumber libpulse brightnessctl playerctl
+    swayidle wlopm wlr-randr grim wl-clipboard fontconfig nano man-db glib2 udisks2 xdg-utils xdg-terminal-exec
+    shared-mime-info loupe papers showtime gnome-text-editor file-roller xdg-user-dirs xdg-desktop-portal-wlr
+    xdg-desktop-portal-gtk gnome-keyring adwaita-icon-theme pacman-contrib)
+  # Another program can have this job already, and the two cannot be installed together.
+  if ! command -v powerprofilesctl >/dev/null; then need+=(power-profiles-daemon); fi
+  pacman_install "${need[@]}"
+}
+vapor_finish() {
   task "Building the compositor" vapor_build
   task "Copying the desktop" vapor_files
   task "Checking that the desktop can start" vapor_check
@@ -532,6 +584,7 @@ vapor() {
 vapor_check() {
   PYTHONPATH=/usr/local/lib/vapor python3 - <<'E'
 import curses
+import cairo
 import vaporshell
 from ctypes import CDLL
 from gi.repository import NM, Gdk, Gtk, Gtk4LayerShell, Gtk4SessionLock, Polkit, PolkitAgent, Vte
@@ -542,7 +595,7 @@ E
 vapor_screens() {
   local new=1
   if login_failed; then new=0; else login; fi
-  boot
+  if [ "$arch" = 0 ]; then boot; fi
   if [ "$new" = 1 ]; then
     ending "All set. Restart the computer to finish." \
       "On the new login screen, type your password and Vapor starts. The Desktop button has your other desktops." \
@@ -592,7 +645,9 @@ vapor_files() {
   sudo install -Dm755 "$from/session/vapor-report" /usr/local/bin/vapor-report
   sudo install -Dm644 -t /usr/share/wayland-sessions "$from/session/vapor.desktop" "$from/session/vapor-safe.desktop"
   sudo install -Dm644 "$from/session/portals.conf" /usr/local/share/xdg-desktop-portal/vapor-portals.conf
-  sudo install -Dm644 "$from/session/pam" /etc/pam.d/vapor-lock
+  name=pam
+  if [ "$arch" = 1 ]; then name=pam-arch; fi
+  sudo install -Dm644 "$from/session/$name" /etc/pam.d/vapor-lock
   for name in "$from"/session/apps/*.desktop; do sudo install -Dm644 "$name" "/usr/local/share/applications/$(basename "$name")"; done
   sudo install -Dm644 "$from/session/apps/vapor-mimeapps.list" /usr/local/share/applications/vapor-mimeapps.list
   sudo install -Dm644 "$from/session/apps/vapor-xdg-terminals.list" /usr/local/share/xdg-terminal-exec/vapor-xdg-terminals.list
@@ -690,7 +745,14 @@ for arg in "$@"; do
 done
 [ ${#steps[@]} -gt 0 ] || { usage; exit 1; }
 [ "$(id -u)" != 0 ] || die "Run this as yourself, not with sudo. It asks for your password when needed."
-command -v apt-get >/dev/null || die "This installer is for Ubuntu."
+if [ "$arch" = 1 ]; then
+  for step in "${steps[@]}"; do
+    case $step in
+      all) steps=(vapor vapor_screens) ;;
+      desktop|terminal|boot) die "On Omarchy only Vapor and its login screen can be installed: ./install.sh vapor" ;;
+    esac
+  done
+elif ! command -v apt-get >/dev/null; then die "This installer is for Ubuntu and Omarchy."; fi
 # Picking single steps means that updates should not add the others.
 case " ${steps[*]} " in *" desktop "*) mkdir -p "$(dirname "$kept")"; touch "$(dirname "$kept")/chosen" ;; esac
 for step in "${steps[@]}"; do "$step"; done

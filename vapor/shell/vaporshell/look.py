@@ -22,6 +22,7 @@ entry {{ caret-color: {EMBER}; }}
 entry > text > placeholder {{ color: {MIST}; }}
 entry > text > selection {{ background: {TIDE}; color: {DEEP}; }}
 .small {{ font-size: 14px; }}
+.tiny {{ font-size: 12px; }}
 .dim {{ color: {MIST}; }}
 .tide {{ color: {TIDE}; }}
 .ember {{ color: {EMBER}; }}
@@ -30,6 +31,8 @@ entry > text > selection {{ background: {TIDE}; color: {DEEP}; }}
 .ghost {{ color: #5f8ca3; }}
 .line {{ font-size: 22px; }}
 .typing {{ background: linear-gradient(to bottom, alpha({DEEP}, 0), alpha({DEEP}, 0.94) 40px); }}
+.folder {{ padding: 0; }}
+.folder:hover {{ background: alpha({TIDE}, 0.12); }}
 .panel {{ background: alpha({DEEP}, 0.93); padding: 28px 36px; }}
 .choice {{ padding: 5px 12px; }}
 .choice.on {{ background: alpha({TIDE}, 0.16); color: {EMBER}; }}

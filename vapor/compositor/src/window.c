@@ -133,6 +133,16 @@ static void handle_foreign_maximize(struct wl_listener *listener, void *data) {
     window_set_maximized(window, event->maximized);
 }
 
+static void handle_foreign_minimize(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, foreign_minimize);
+    const struct wlr_foreign_toplevel_handle_v1_minimized_event *event = data;
+    if (event->minimized) {
+        stack_minimize(window);
+    } else {
+        stack_raise(window);
+    }
+}
+
 static void handle_foreign_fullscreen(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, foreign_fullscreen);
     const struct wlr_foreign_toplevel_handle_v1_fullscreen_event *event = data;
@@ -153,21 +163,27 @@ static void handle_map(struct wl_listener *listener, void *data) {
     } else {
         wlr_scene_subsurface_tree_create(window->live, window->x11->surface);
         window->fullscreen = window->x11->fullscreen;
-        window->maximized = window->x11->maximized_horz && window->x11->maximized_vert;
     }
     if (!window->screen[0]) {
         choose_screen(window, NULL);
     }
     window->mapped = true;
     window->parent = find_parent(window);
+    if (window->x11 && !window->parent) {
+        window->maximized = true;
+        wlr_xwayland_surface_set_maximized(window->x11, true, true);
+    }
     window->foreign = wlr_foreign_toplevel_handle_v1_create(server->foreign_toplevels);
     wlr_foreign_toplevel_handle_v1_set_title(window->foreign, window_title(window));
     wlr_foreign_toplevel_handle_v1_set_app_id(window->foreign, window_app_id(window));
+    wlr_foreign_toplevel_handle_v1_set_maximized(window->foreign, window->maximized);
     listen_to(&window->foreign->events.request_activate, &window->foreign_activate,
               handle_foreign_activate);
     listen_to(&window->foreign->events.request_close, &window->foreign_close, handle_foreign_close);
     listen_to(&window->foreign->events.request_maximize, &window->foreign_maximize,
               handle_foreign_maximize);
+    listen_to(&window->foreign->events.request_minimize, &window->foreign_minimize,
+              handle_foreign_minimize);
     listen_to(&window->foreign->events.request_fullscreen, &window->foreign_fullscreen,
               handle_foreign_fullscreen);
     stack_add(window);
@@ -179,6 +195,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->foreign_activate.link);
     wl_list_remove(&window->foreign_close.link);
     wl_list_remove(&window->foreign_maximize.link);
+    wl_list_remove(&window->foreign_minimize.link);
     wl_list_remove(&window->foreign_fullscreen.link);
     wlr_foreign_toplevel_handle_v1_destroy(window->foreign);
     window->foreign = NULL;
@@ -207,7 +224,8 @@ static void handle_commit(struct wl_listener *listener, void *data) {
         }
         wlr_xdg_toplevel_set_wm_capabilities(window->xdg,
                                              WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN |
-                                                 WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE);
+                                                 WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
+                                                 WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
         if (window->xdg->parent) {
             wlr_xdg_toplevel_set_size(window->xdg, 0, 0);
             return;
@@ -215,7 +233,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
         wlr_xdg_toplevel_set_tiled(window->xdg,
                                    WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
         window->fullscreen = window->xdg->requested.fullscreen;
-        window->maximized = window->xdg->requested.maximized;
+        window->maximized = true; /* an app gets the whole screen until it is made smaller */
         wlr_xdg_toplevel_set_fullscreen(window->xdg, window->fullscreen);
         wlr_xdg_toplevel_set_maximized(window->xdg, window->maximized);
         window_configure(window, stack_box(window));
@@ -238,6 +256,14 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data) 
         window_set_fullscreen(window, wanted);
     } else if (window->xdg && window->xdg->base->initialized) {
         wlr_xdg_surface_schedule_configure(window->xdg->base);
+    }
+}
+
+static void handle_request_minimize(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, request_minimize);
+    const struct wlr_xwayland_minimize_event *event = window->x11 ? data : NULL;
+    if (window->mapped && (!event || event->minimize)) {
+        stack_minimize(window);
     }
 }
 
@@ -289,7 +315,7 @@ void window_set_fullscreen(struct window *window, bool fullscreen) {
     ipc_changed(window->server);
 }
 
-/* Fills the space between the bar and the command line. Dialogs keep the size they chose. */
+/* Fills everything below the bar. Dialogs keep the size they chose. */
 void window_set_maximized(struct window *window, bool maximized) {
     if (window->xdg) {
         maximized = maximized && !window->parent;
@@ -322,6 +348,7 @@ static void handle_xdg_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->new_popup.link);
     wl_list_remove(&window->request_fullscreen.link);
     wl_list_remove(&window->request_maximize.link);
+    wl_list_remove(&window->request_minimize.link);
     wl_list_remove(&window->set_title.link);
     wl_list_remove(&window->set_app_id.link);
     wl_list_remove(&window->set_parent.link);
@@ -350,6 +377,8 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     listen_to(&toplevel->events.destroy, &window->destroy, handle_xdg_destroy);
     listen_to(&toplevel->events.request_fullscreen, &window->request_fullscreen,
               handle_request_fullscreen);
+    listen_to(&toplevel->events.request_minimize, &window->request_minimize,
+              handle_request_minimize);
     listen_to(&toplevel->events.request_maximize, &window->request_maximize,
               handle_request_maximize);
     listen_to(&toplevel->events.set_title, &window->set_title, handle_set_title);
@@ -545,6 +574,7 @@ static void handle_x11_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->request_activate.link);
     wl_list_remove(&window->request_fullscreen.link);
     wl_list_remove(&window->request_maximize.link);
+    wl_list_remove(&window->request_minimize.link);
     wl_list_remove(&window->set_title.link);
     wl_list_remove(&window->set_app_id.link);
     wl_list_remove(&window->set_parent.link);
@@ -576,6 +606,8 @@ static void handle_new_x11(struct wl_listener *listener, void *data) {
               handle_request_activate);
     listen_to(&surface->events.request_fullscreen, &window->request_fullscreen,
               handle_request_fullscreen);
+    listen_to(&surface->events.request_minimize, &window->request_minimize,
+              handle_request_minimize);
     listen_to(&surface->events.request_maximize, &window->request_maximize,
               handle_request_maximize);
     listen_to(&surface->events.set_title, &window->set_title, handle_set_title);

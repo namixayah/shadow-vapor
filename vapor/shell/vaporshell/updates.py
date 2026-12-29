@@ -1,4 +1,4 @@
-"""Finds out what can be updated: Vapor itself on GitHub, and Ubuntu's programs."""
+"""Finds out what can be updated: Vapor itself on GitHub, and the system's programs."""
 
 import json
 import os
@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPOSITORY = "https://api.github.com/repos/namixayah/shadow-vapor"
-APT_STAMPS = ("/var/lib/apt/periodic/update-success-stamp", "/var/lib/apt/lists")
+ARCH = shutil.which("pacman") is not None
+SYSTEM = ("Omarchy" if shutil.which("omarchy") else "Arch") if ARCH else "Ubuntu"
+STAMPS = ("/var/lib/pacman/sync",) if ARCH else ("/var/lib/apt/periodic/update-success-stamp", "/var/lib/apt/lists")
 
 
 @dataclass
@@ -21,8 +23,8 @@ class Found:
 
     vapor: str = ""                 # "new", "same", "unknown" or what went wrong
     news: list = field(default_factory=list)
-    ubuntu: list | None = None      # (name, new version)
-    list_age: float | None = None   # hours since Ubuntu's list was fetched
+    programs: list | None = None    # (name, new version)
+    list_age: float | None = None   # hours since the system's list was fetched
     restart: bool = False
 
 
@@ -74,17 +76,30 @@ def read_apt(text):
     return re.findall(r"^([^/\s]+)/\S+ (\S+) \S+ \[", text, re.MULTILINE)
 
 
-def check_ubuntu(found):
-    if not shutil.which("apt"):
+def read_pacman(text):
+    """Names and new versions from "checkupdates"."""
+    return re.findall(r"^(\S+) \S+ -> (\S+)", text, re.MULTILINE)
+
+
+def check_programs(found):
+    # checkupdates fetches a list of its own. Without it, pacman compares with the list from the last update.
+    fresh = shutil.which("checkupdates")
+    command = ([fresh] if fresh else ["pacman", "-Qu"]) if ARCH else ["apt", "list", "--upgradable"]
+    if not shutil.which(command[0]):
         return
     try:
-        done = subprocess.run(["apt", "list", "--upgradable"], capture_output=True, text=True, timeout=60, check=False,
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False,
                               env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired):
         return
-    if done.returncode == 0:
-        found.ubuntu = read_apt(done.stdout)
-    stamps = [os.stat(p).st_mtime for p in APT_STAMPS if os.path.exists(p)]
+    if ARCH:
+        if done.returncode == 0 or (done.returncode == (2 if fresh else 1) and not done.stderr):
+            found.programs = read_pacman(done.stdout)
+        if fresh:
+            return
+    elif done.returncode == 0:
+        found.programs = read_apt(done.stdout)
+    stamps = [os.stat(p).st_mtime for p in STAMPS if os.path.exists(p)]
     if stamps:
         found.list_age = (time.time() - max(stamps)) / 3600
 
@@ -93,7 +108,7 @@ def check():
     """Takes a few seconds, so call it from a thread."""
     found = Found(restart=os.path.exists("/run/reboot-required"))
     check_vapor(found)
-    check_ubuntu(found)
+    check_programs(found)
     return found
 
 

@@ -6,6 +6,7 @@ ready=/run/shadow-vapor/ready
 link=/etc/systemd/system/display-manager.service
 old=$link.before-shadow-vapor
 failed=/etc/greetd/shadow-vapor/failed
+settings=/etc/greetd/config.toml
 
 case ${1:-} in
   watch)
@@ -22,6 +23,15 @@ case ${1:-} in
   restore)
     { date; journalctl -b -u greetd.service -n 40 --no-pager 2>&1; } > "$failed"
     chmod 644 "$failed"
+    # Omarchy's own login screen is greetd too, with other settings.
+    if [ "$(basename "$(readlink -f "$old" 2>/dev/null)")" = greetd.service ]; then
+      [ -e "$settings.before-shadow-vapor" ] || exit 1
+      cp "$settings.before-shadow-vapor" "$settings"
+      rm -f /etc/systemd/system/greetd.service.d/shadow-vapor.conf
+      systemctl daemon-reload
+      systemctl reset-failed greetd.service
+      exec systemctl restart greetd.service
+    fi
     if [ ! -e "$old" ]; then exit 1; fi
     ln -sfn "$(readlink -f "$old")" "$link"
     systemctl daemon-reload

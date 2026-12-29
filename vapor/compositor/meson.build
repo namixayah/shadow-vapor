@@ -30,7 +30,7 @@ endforeach
 executable('vapor',
   ['src/main.c', 'src/output.c', 'src/input.c', 'src/window.c', 'src/stack.c', 'src/layer.c',
    'src/lock.c', 'src/ipc.c', 'src/ime.c', 'src/config.c', headers],
-  dependencies: [wayland, dependency('wlroots-0.19'), dependency('pixman-1'), dependency('xkbcommon'),
+  dependencies: [wayland, dependency('wlroots-0.19', 'wlroots-0.20'), dependency('pixman-1'), dependency('xkbcommon'),
     dependency('libinput'), dependency('xcb'), cc.find_library('m')],
   export_dynamic: true, install: true) # so that a crash is logged with names
 

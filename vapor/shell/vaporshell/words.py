@@ -33,6 +33,8 @@ COMMANDS = {
     "man": ("read a command's manual, q to leave", "man ls", {}, ["the command to explain"]),
     "sudo": ("do this as the administrator", "sudo apt update", {}, []),
     "apt": ("install and update software", "sudo apt install htop", {"y": "without asking"}, ["what to do", "the package"]),
+    "pacman": ("install and update software", "sudo pacman -S htop", {"S": "install", "Syu": "update everything", "R": "remove", "Q": "what is installed"}, ["the package"]),
+    "omarchy": ("change and update Omarchy", "omarchy update", {}, ["what to do"]),
     "ping": ("check that a computer answers", "ping ubuntu.com", {"c": "how many times"}, ["the computer to ask"]),
     "ssh": ("open a shell on another computer", "ssh me@server", {"p": "on this port"}, ["who and where"]),
     "nmcli": ("control the network", "nmcli device wifi list", {}, ["which part", "what to do", "the network"]),

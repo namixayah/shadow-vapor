@@ -7,8 +7,18 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/version.h>
 
 #include "vapor.h"
+
+/* wlroots 0.20 renamed these. Ubuntu 26.04 has 0.19, Omarchy has 0.20. */
+#if WLR_VERSION_MINOR >= 20
+#define NEW_TEXT_INPUT new_text_input
+#define NEW_INPUT_METHOD new_input_method
+#else
+#define NEW_TEXT_INPUT text_input
+#define NEW_INPUT_METHOD input_method
+#endif
 
 static struct {
     struct server *server;
@@ -261,8 +271,8 @@ static void handle_new_method(struct wl_listener *listener, void *data) {
 void ime_init(struct server *server) {
     self.server = server;
     wl_list_init(&self.inputs);
-    listen_always(&wlr_text_input_manager_v3_create(server->display)->events.text_input,
+    listen_always(&wlr_text_input_manager_v3_create(server->display)->events.NEW_TEXT_INPUT,
                   &self.new_input, handle_new_input);
-    listen_always(&wlr_input_method_manager_v2_create(server->display)->events.input_method,
+    listen_always(&wlr_input_method_manager_v2_create(server->display)->events.NEW_INPUT_METHOD,
                   &self.new_method, handle_new_method);
 }

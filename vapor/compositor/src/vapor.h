@@ -87,6 +87,7 @@ struct server {
     struct wl_event_source *ghost_timer;
     uint32_t next_window_id;
     bool locked, overview, touch_off, keys_only;
+    bool mouse_stays; /* asked for with a key, for when the mouse is needed after all */
     bool solid;       /* apps are not see-through for now */
     bool super_alone; /* Super was pressed and nothing else since */
     int swipe_fingers;
@@ -104,6 +105,7 @@ struct output {
     struct wlr_scene_rect *lock_cover;
     struct wl_listener frame, request_state, destroy;
     enum side side; /* of the main screen */
+    bool cleared;   /* the window in front was minimized, so all of them are folders */
     bool drawn;
 };
 
@@ -124,10 +126,11 @@ struct window {
     bool mapped, fullscreen, maximized, moving, dirty;
 
     struct wl_listener map, unmap, commit, destroy;
-    struct wl_listener new_popup, request_fullscreen, request_maximize, set_title, set_app_id,
-        set_parent;
+    struct wl_listener new_popup, request_fullscreen, request_maximize, request_minimize, set_title,
+        set_app_id, set_parent;
     struct wl_listener associate, dissociate, request_configure, request_activate;
-    struct wl_listener foreign_activate, foreign_close, foreign_maximize, foreign_fullscreen;
+    struct wl_listener foreign_activate, foreign_close, foreign_maximize, foreign_minimize,
+        foreign_fullscreen;
 };
 
 struct layer_surface {
@@ -166,6 +169,7 @@ void input_focus_surface(struct server *server, struct wlr_surface *surface);
 void input_update_mode(struct server *server);
 void input_refresh_pointer(struct server *server);
 void input_map_panel(struct server *server);
+void input_keep_mouse(struct server *server, bool stays);
 
 /* ime.c */
 void ime_init(struct server *server);
@@ -193,6 +197,8 @@ struct window *stack_find(struct server *server, uint32_t id);
 struct window *stack_root(struct window *window);
 struct output *stack_screen(struct window *window);
 struct wlr_box stack_box(struct window *window);
+void stack_minimize(struct window *window);
+bool stack_folder(struct window *window, int *x, int *y);
 void stack_send(struct window *window, struct output *output);
 void stack_look_at(struct server *server, struct output *output);
 void stack_add(struct window *window);

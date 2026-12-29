@@ -178,7 +178,8 @@ void input_focus_surface(struct server *server, struct wlr_surface *surface) {
 void input_update_mode(struct server *server) {
     const struct window *front = stack_front(server);
     bool typing = front && config_is_typing_app(&server->config, window_app_id(front));
-    bool keys_only = !server->locked && !server->overview && (server->focused_layer || typing);
+    bool keys_only = !server->locked && !server->overview && !server->mouse_stays &&
+                     (server->focused_layer || typing);
     if (keys_only != server->keys_only) {
         server->keys_only = keys_only;
         if (keys_only) {
@@ -440,16 +441,40 @@ static void handle_tablet_tip(struct wl_listener *listener, void *data) {
     wlr_seat_pointer_notify_frame(self.server->seat);
 }
 
+/* A way out when the mouse is off and should not be. The command line and the overview close too.
+ */
+void input_keep_mouse(struct server *server, bool stays) {
+    server->mouse_stays = stays;
+    if (stays && !layer_holds_keys(server)) {
+        server->focused_layer = NULL;
+        server->overview = false;
+        stack_arrange(server);
+    }
+    stack_focus(server);
+    if (stays) {
+        wlr_seat_pointer_end_grab(server->seat);
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_theme, "default");
+    }
+    input_refresh_pointer(server);
+}
+
 /* Super and an arrow: up and down for the size, left and right for the screen. */
 static bool arrow_shortcut(struct server *server, xkb_keysym_t sym, bool send) {
     struct window *front = stack_front(server);
     if (sym == XKB_KEY_Up || sym == XKB_KEY_Down) {
-        if (send || !front) {
+        if (send) {
             return false;
         }
-        window_set_maximized(front, sym == XKB_KEY_Up);
-        if (sym == XKB_KEY_Down && front->fullscreen) {
+        if (!front) {
+            stack_cycle(server, false);
+        } else if (sym == XKB_KEY_Up) {
+            window_set_maximized(front, true);
+        } else if (front->fullscreen) {
             window_set_fullscreen(front, false);
+        } else if (front->maximized) {
+            window_set_maximized(front, false);
+        } else {
+            stack_minimize(front);
         }
         return true;
     }
@@ -529,6 +554,9 @@ static bool window_shortcut(struct server *server, uint32_t mods, xkb_keysym_t s
         return true;
     case XKB_KEY_f:
         stack_toggle_fullscreen(server);
+        return true;
+    case XKB_KEY_m:
+        input_keep_mouse(server, !server->mouse_stays);
         return true;
     case XKB_KEY_q:
         if (front) {

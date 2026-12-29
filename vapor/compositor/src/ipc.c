@@ -68,9 +68,10 @@ static char *state(struct server *server) {
         return NULL;
     }
     fprintf(out,
-            "{\"mode\":\"%s\",\"console\":%s,\"overview\":%s,\"touch\":%s,\"locked\":%s,"
+            "{\"mode\":\"%s\",\"mouse_stays\":%s,\"console\":%s,\"overview\":%s,\"touch\":%s,"
+            "\"locked\":%s,"
             "\"opacity\":%.2f,\"screens\":[",
-            server->keys_only ? "keys" : "mouse",
+            server->keys_only ? "keys" : "mouse", json_bool(server->mouse_stays),
             json_bool(server->console && server->focused_layer == server->console),
             json_bool(server->overview), json_bool(!server->touch_off), json_bool(server->locked),
             server->config.opacity);
@@ -98,11 +99,17 @@ static char *state(struct server *server) {
         fputs(",\"screen\":", out);
         write_string(out, on ? on->wlr_output->name : "");
         fprintf(out,
-                ",\"dialog\":%s,\"fullscreen\":%s,\"maximized\":%s,\"x\":%d,\"y\":%d,"
-                "\"scale\":%.3f}",
-                json_bool(window->parent), json_bool(window->fullscreen),
-                json_bool(window->maximized), (int)window->to.x, (int)window->to.y,
-                window->to.scale);
+                ",\"front\":%s,\"dialog\":%s,\"fullscreen\":%s,\"maximized\":%s,\"x\":%d,\"y\":%d,"
+                "\"scale\":%.3f",
+                json_bool(window == stack_front(server)), json_bool(window->parent),
+                json_bool(window->fullscreen), json_bool(window->maximized), (int)window->to.x,
+                (int)window->to.y, window->to.scale);
+        int x = 0;
+        int y = 0;
+        if (stack_folder(window, &x, &y)) {
+            fprintf(out, ",\"folder\":[%d,%d]", x, y);
+        }
+        fputc('}', out);
         comma = ",";
     }
     fputs("]}\n", out);
@@ -167,6 +174,10 @@ static bool run(struct server *server, const char *command, const char *argument
     } else if (strcmp(command, "maximize") == 0 && window) {
         window = stack_root(window);
         window_set_maximized(window, !window->maximized);
+    } else if (strcmp(command, "minimize") == 0 && window) {
+        stack_minimize(window);
+    } else if (strcmp(command, "mouse") == 0) {
+        input_keep_mouse(server, wanted(argument, server->mouse_stays));
     } else if (strcmp(command, "send") == 0 && stack_front(server)) {
         /* to the next screen, or to a named one */
         window = stack_front(server);
