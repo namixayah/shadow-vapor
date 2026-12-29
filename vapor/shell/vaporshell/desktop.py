@@ -15,6 +15,7 @@ from .admin import AdminPrompt
 from .bluetooth import Bluetooth
 from .console import Console
 from .defaults import ShowInFolder
+from .folders import Folders
 from .look import label
 from .network import Networks
 from .notices import Notices
@@ -65,7 +66,7 @@ class Desktop(Gtk.Application):
     def do_activate(self):
         if hasattr(self, "panel"):
             return
-        self._backgrounds = {}
+        self._backgrounds, self._folders = {}, {}
         self.panel = Panel(self)
         self.notices = Notices(self)
         self.networks = Networks(self._network_changed)
@@ -97,6 +98,7 @@ class Desktop(Gtk.Application):
             if monitor not in monitors:
                 window.destroy()
                 del self._backgrounds[monitor]
+                self._folders.pop(monitor).close()
         edges = [LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM, LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT]
         for monitor in monitors:
             if monitor not in self._backgrounds:
@@ -107,6 +109,7 @@ class Desktop(Gtk.Application):
                 window.get_child().set_content_fit(Gtk.ContentFit.COVER)
                 window.present()
                 self._backgrounds[monitor] = window
+                self._folders[monitor] = Folders(self, monitor)
                 size = saved_sizes().get(monitor.get_connector())
                 if size:
                     start(f"wlr-randr --output {shlex.quote(monitor.get_connector())} --scale {float(size)}")
@@ -128,20 +131,23 @@ class Desktop(Gtk.Application):
     def _build_bar(self):
         edge = LayerShell.Edge
         self._bar = look.layer(self, "vapor-bar", LayerShell.Layer.TOP, [edge.TOP, edge.LEFT, edge.RIGHT], zone=44)
-        self._place, self._mode = label("Home", "small"), label("", "small", "dim")
+        self._place = label("Home", "small")
+        self._mode = look.button("Mouse on", lambda: compositor.ask("mouse toggle"), "small", "dim")
         self._note = label("", "small", "ember", hexpand=True)
         self._network = look.button("Offline", lambda: (self.pages.scan(), None), "small", "dim")
+        self._hide = look.button("Minimize", lambda: compositor.ask("minimize"), "small", "tide")
         self._size = look.button("Maximize", lambda: compositor.ask("maximize"), "small", "tide")
         self._send = look.button("Other screen", lambda: compositor.ask("send"), "small", "tide")
         self._shut = look.button("Close", lambda: compositor.ask("close"), "small", "tide")
-        for thing in (self._size, self._send, self._shut):
+        for thing in (self._hide, self._size, self._send, self._shut):
             thing.set_visible(False)
         self._touch = look.button("Touch on", lambda: compositor.ask("touch toggle"), "small", "dim")
         self._memory, self._battery = label("", "small", "dim"), label("", "small", "dim", visible=False)
         self._clock = look.button("", lambda: self.panel.open(self.pages.notice_list), "small")
         box = look.row(
             self._place, self._mode, self._note,
-            self._size, self._send, self._shut,
+            self._hide, self._size, self._send, self._shut,
+            look.button("Type", lambda: compositor.ask("console on"), "small", "dim"),
             look.button("Windows", lambda: compositor.ask("overview toggle"), "small", "dim"),
             look.button("Settings", lambda: self.panel.open(self.pages.settings), "small", "dim"),
             self._touch, self._network, self._memory, self._battery, self._clock, spacing=22)
@@ -166,22 +172,22 @@ class Desktop(Gtk.Application):
         self._warned = low
 
     def _state_changed(self, state):
-        self._mode.set_text("Mouse off" if state["mode"] == "keys" else "Mouse on")
+        self._mode.set_label("Mouse off" if state["mode"] == "keys" else "Mouse held on" if state["mouse_stays"] else "Mouse on")
+        for folders in self._folders.values():
+            folders.update(state["windows"])
         self._touch.set_label("Touch on" if state["touch"] else "Touch off")
         self.console.set_open(state["console"])
-        front = next((w for w in state["windows"] if not w["dialog"]), None)
+        front = next((w for w in state["windows"] if w["front"]), None)
+        self._hide.set_visible(front is not None)
         self._size.set_visible(front is not None)
         self._size.set_label("Restore" if front and front["maximized"] else "Maximize")
         self._send.set_visible(front is not None and len(state["screens"]) > 1)
         self._shut.set_visible(front is not None)
-        middle = next((s for s in state["screens"] if s["main"]), None)
-        if middle:
-            self.console.place(middle["width"])
 
     def _event(self, name):
         if name == "mouse-is-off":
-            self._note.set_text("The mouse is off while you type. The Windows key opens the line, Alt+Tab changes window.")
-            GLib.timeout_add_seconds(3, lambda: self._note.set_text(""))
+            self._note.set_text("The mouse is off while you type. Windows+M turns it on, Alt+Tab changes window.")
+            GLib.timeout_add_seconds(4, lambda: self._note.set_text(""))
 
     # Searching and running
 
@@ -190,6 +196,8 @@ class Desktop(Gtk.Application):
         out += [Match(name, f"setting: {words}", f"settings {name.lower()}", action=lambda p=page: self.panel.open(p)) for name, words, page in self.pages.all()]
         for window in self.watcher.state["windows"]:
             out.append(Match(window["title"] or window["app"], "open window", "Alt+Tab", action=lambda w=window: compositor.ask(f"activate {w['id']}")))
+        out.append(Match("Mouse on or off", "keep the mouse on while typing", "Windows+M", action=lambda: compositor.ask("mouse toggle")))
+        out.append(Match("Minimize", "make the window a folder on the background", "Windows+Down", action=lambda: compositor.ask("minimize")))
         out.append(Match("See all windows", "windows", "Windows+Tab", action=lambda: compositor.ask("overview on")))
         for app in Gio.AppInfo.get_all():
             if app.should_show():

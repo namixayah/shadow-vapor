@@ -1,6 +1,6 @@
 #!/bin/sh
-# Updates Vapor, Ubuntu's programs, or both. Run it in a terminal: it asks for your password.
-# Usage: vapor-update [all|vapor|ubuntu]
+# Updates Vapor, the system's programs, or both. Run it in a terminal: it asks for your password.
+# Usage: vapor-update [all|vapor|system]
 set -u
 
 failed=
@@ -9,18 +9,25 @@ vapor() {
   echo "Updating Vapor"
   "$tool" update || failed="$failed Vapor"
 }
-ubuntu() {
-  echo "Updating Ubuntu's programs"
-  sudo apt-get update && sudo apt-get full-upgrade || failed="$failed Ubuntu"
+system() {
+  echo "Updating the system's programs"
+  if command -v omarchy-update >/dev/null; then
+    omarchy-update || failed="$failed Omarchy"
+    return
+  elif command -v pacman >/dev/null; then
+    sudo pacman -Syu || failed="$failed Arch"
+  else
+    sudo apt-get update && sudo apt-get full-upgrade || failed="$failed Ubuntu"
+  fi
   if command -v snap >/dev/null; then sudo snap refresh || failed="$failed snaps"; fi
   if command -v flatpak >/dev/null; then flatpak update || failed="$failed Flatpak"; fi
 }
 
 case ${1:-all} in
-  # Ubuntu first, so that Vapor is built with the newest libraries.
-  all) ubuntu; vapor ;;
+  # The system first, so that Vapor is built with the newest libraries.
+  all) system; vapor ;;
   vapor) vapor ;;
-  ubuntu) ubuntu ;;
+  system | ubuntu) system ;;
   *) sed -n '2,3s/^# //p' "$0"; exit 2 ;;
 esac
 
@@ -32,6 +39,6 @@ fi
 echo "Everything is up to date."
 if [ -e /run/reboot-required ]; then
   echo "Restart to finish: open Power in Settings."
-elif [ "${1:-all}" != ubuntu ]; then
+elif [ "${1:-all}" != system ]; then
   echo "Log out and in again to use the new Vapor."
 fi

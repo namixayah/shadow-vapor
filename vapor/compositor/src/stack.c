@@ -8,6 +8,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/xwayland.h>
 
 #include "vapor.h"
 
@@ -21,9 +22,11 @@ struct piece {
     struct wl_listener destroy;
 };
 
-static const double depth_scale[] = {1, 0.4, 0.26, 0.17, 0.11, 0.08};
-static const double depth_alpha[] = {1, 1, 0.75, 0.5, 0.35, 0.25};
-#define DEPTHS ((int)(sizeof(depth_scale) / sizeof(*depth_scale)))
+/* A window that is not in front is a folder, which the shell draws. They start at the bottom right,
+ * where they are the least in the way of what an app writes on top of them. */
+#define FOLDER_WIDTH 128
+#define FOLDER_HEIGHT 116
+#define FOLDER_MARGIN 24
 
 struct window *stack_root(struct window *window) {
     while (window->parent) {
@@ -33,11 +36,14 @@ struct window *stack_root(struct window *window) {
 }
 
 struct window *stack_front(struct server *server) {
-    if (wl_list_empty(&server->windows)) {
-        return NULL;
+    struct window *window;
+    wl_list_for_each(window, &server->windows, link) {
+        const struct output *output = stack_screen(window);
+        if (!output || !output->cleared) {
+            return stack_root(window);
+        }
     }
-    struct window *top = wl_container_of(server->windows.next, top, link);
-    return stack_root(top);
+    return NULL;
 }
 
 struct window *stack_find(struct server *server, uint32_t id) {
@@ -55,8 +61,11 @@ struct output *stack_screen(struct window *window) {
     return output ? output : output_main(window->server);
 }
 
-/* The window in front on one screen. Each screen has its own street. */
+/* The window in front on one screen, unless that was minimized. */
 static struct window *front_on(struct server *server, const struct output *output) {
+    if (output && output->cleared) {
+        return NULL;
+    }
     struct window *window;
     wl_list_for_each(window, &server->windows, link) {
         if (stack_screen(window) == output) {
@@ -66,26 +75,30 @@ static struct window *front_on(struct server *server, const struct output *outpu
     return NULL;
 }
 
-/* The space for the front window. The street that older windows sink into is on its left. */
-static struct wlr_box front_box(const struct output *output) {
-    struct wlr_box room = output->usable;
-    int street = room.width < 1000 ? 0 : (int)(room.width * 0.3);
-    return (struct wlr_box){
-        .x = room.x + street + 16,
-        .y = room.y + 12,
-        .width = room.width - street - 32,
-        .height = room.height - 24,
-    };
+/* Vapor's own windows have no background of their own. */
+static bool is_own(const struct window *window) {
+    static const char own[] = "org.shadowvapor.";
+    const char *id = window_app_id(window);
+    return id && strncmp(id, own, sizeof(own) - 1) == 0;
 }
 
+/* From edge to edge. A maximized window also takes the place of the command line. */
 struct wlr_box stack_box(struct window *window) {
     const struct output *output = stack_screen(window);
     if (!output) {
         return (struct wlr_box){.width = 960, .height = 600};
     }
-    return window->fullscreen  ? output->full
-           : window->maximized ? output->usable
-                               : front_box(output);
+    if (window->fullscreen) {
+        return output->full;
+    }
+    struct wlr_box box = output->usable;
+    if (window->maximized) {
+        box.height = output->full.y + output->full.height - box.y;
+    }
+    if (is_own(window)) {
+        box = (struct wlr_box){box.x + 8, box.y + 4, box.width - 16, box.height - 8};
+    }
+    return box;
 }
 
 static void destroy_piece(struct wl_listener *listener, void *data) {
@@ -129,6 +142,7 @@ static void copy_pieces(struct wlr_scene_tree *from, struct wlr_scene_tree *to, 
 
 static void pose_ghost(struct window *window) {
     struct pose now = window->now;
+    wlr_scene_node_set_enabled(&window->ghost->node, now.alpha > 0.01);
     wlr_scene_node_set_position(&window->ghost->node, (int)round(now.x), (int)round(now.y));
     struct wlr_scene_node *node;
     wl_list_for_each(node, &window->ghost->children, link) {
@@ -195,12 +209,8 @@ static bool is_hidden(const struct parts *parts, int index) {
     return false;
 }
 
-/* Vapor's own windows have no background, so only other apps are made see-through. */
 static double window_opacity(const struct window *window) {
-    static const char own[] = "org.shadowvapor.";
-    const char *id = window_app_id(window);
-    if (window->server->solid || window->fullscreen ||
-        (id && strncmp(id, own, sizeof(own) - 1) == 0)) {
+    if (window->server->solid || window->fullscreen || is_own(window)) {
         return 1;
     }
     /* A dialog lies on top of its app, where the text underneath would shine through. */
@@ -350,29 +360,43 @@ static struct pose overview_pose(const struct output *output, struct wlr_box box
     };
 }
 
-/* Older windows sink down the street: each one smaller, higher and fainter than the last. */
-static struct pose distant_pose(const struct output *output, struct wlr_box box, int depth) {
+/* Folders keep the order in which the windows were opened. Returns the middle of one. */
+static void folder_place(struct window *window, const struct output *output, int *x, int *y) {
+    const struct window *front = front_on(window->server, output);
+    int index = 0;
+    struct window *other;
+    wl_list_for_each(other, &window->server->windows, link) {
+        index += !other->parent && other != front && other->id < window->id &&
+                 stack_screen(other) == output;
+    }
     struct wlr_box room = output->usable;
-    struct wlr_box front = front_box(output);
-    int d = depth < DEPTHS ? depth : DEPTHS - 1;
-    double total = 0;
-    for (int i = 1; i < DEPTHS; i++) {
-        total += depth_scale[i];
+    int columns = (int)fmax(1, (room.width - 2 * FOLDER_MARGIN) / FOLDER_WIDTH);
+    *x = room.x + room.width - FOLDER_MARGIN - FOLDER_WIDTH * (index % columns) - FOLDER_WIDTH / 2;
+    *y = room.y + room.height - FOLDER_MARGIN - FOLDER_HEIGHT * (index / columns) -
+         FOLDER_HEIGHT / 2;
+}
+
+/* Where the shell should draw the folder of a window, on its own screen. */
+bool stack_folder(struct window *window, int *x, int *y) {
+    const struct output *output = stack_screen(window);
+    if (!output || window->parent || window->server->overview ||
+        window == front_on(window->server, output)) {
+        return false;
     }
-    double street = front.x - room.x;
-    double fit = fmin(1, (room.height - 60) / (total * front.height + 9 * DEPTHS));
-    double y = room.y + room.height - 16;
-    for (int i = 1; i <= d; i++) {
-        y -= depth_scale[i] * fit * front.height + 9;
-    }
-    double shrink = fmin(front.height / (double)box.height, front.width / (double)box.width);
-    double scale = depth_scale[d] * fit * fmin(1, shrink);
-    return (struct pose){
-        .x = room.x + fmax(8, street / 2 - box.width * scale / 2),
-        .y = y,
-        .scale = scale,
-        .alpha = depth < DEPTHS && street > 0 ? depth_alpha[d] : 0,
-    };
+    folder_place(window, output, x, y);
+    *x -= output->full.x;
+    *y -= output->full.y;
+    return true;
+}
+
+/* The window shrinks into its folder. */
+static struct pose folder_pose(struct window *window, const struct output *output) {
+    int x = 0;
+    int y = 0;
+    folder_place(window, output, &x, &y);
+    double scale = 64.0 / fmax(64, window->box.width);
+    return (struct pose){x - window->box.width * scale / 2, y - window->box.height * scale / 2,
+                         scale, 0};
 }
 
 static void arrange_on(struct server *server, struct output *output) {
@@ -392,9 +416,7 @@ static void arrange_on(struct server *server, struct output *output) {
         if (server->overview) {
             pose = overview_pose(output, window->box, depth, count);
         } else if (window != front) {
-            pose = distant_pose(output, window->box, depth);
-            /* A maximized window covers the street, and would show it through its text. */
-            pose.alpha = front->maximized ? 0 : pose.alpha;
+            pose = folder_pose(window, output);
         }
         depth++;
         move_to(window, pose);
@@ -432,6 +454,15 @@ void stack_arrange(struct server *server) {
         }
     }
 
+    /* The command line makes room for a maximized window until it is called. */
+    if (server->console) {
+        const struct window *front = front_on(server, server->console->output);
+        bool shown = !front || !front->maximized || server->overview ||
+                     server->focused_layer == server->console;
+        wlr_scene_node_set_enabled(&server->console->scene->tree->node,
+                                   shown && server->console->surface->surface->mapped);
+    }
+
     /* A fullscreen window covers the bar, but not a line that is being typed. */
     bool may_cover = !server->overview && !server->focused_layer;
     wl_list_for_each_reverse(window, &server->windows, link) {
@@ -455,7 +486,8 @@ void stack_focus(struct server *server) {
     struct window *top = NULL;
     struct window *window;
     wl_list_for_each(window, &server->windows, link) {
-        top = top ? top : window;
+        const struct output *output = stack_screen(window);
+        top = top || (output && output->cleared) ? top : window;
         window_set_active(window, window == top && !server->focused_layer);
     }
     if (server->focused_layer) {
@@ -491,7 +523,12 @@ void stack_raise(struct window *window) {
     to_front(window);
     struct output *output = stack_screen(window);
     if (output) {
+        output->cleared = false;
         output_activate(output);
+    }
+    struct window *root = stack_root(window);
+    if (root->x11) {
+        wlr_xwayland_surface_set_minimized(root->x11, false);
     }
     server->overview = false;
     if (!layer_holds_keys(server)) {
@@ -524,6 +561,23 @@ void stack_remove(struct window *window) {
         window->ghost = NULL;
     }
     window->moving = false;
+    stack_arrange(server);
+    stack_focus(server);
+}
+
+/* Clears the screen. The windows wait as folders, and Alt+Tab brings the last one back. */
+void stack_minimize(struct window *window) {
+    struct server *server = window->server;
+    struct output *output = stack_screen(window);
+    window = stack_root(window);
+    if (!output || window != front_on(server, output)) {
+        return;
+    }
+    output->cleared = true;
+    server->overview = false;
+    if (window->x11) {
+        wlr_xwayland_surface_set_minimized(window->x11, true);
+    }
     stack_arrange(server);
     stack_focus(server);
 }

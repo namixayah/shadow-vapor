@@ -8,6 +8,7 @@ part "Computer"
 cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null
 echo "NVIDIA driver: $(cat /sys/module/nvidia/version 2>/dev/null || echo not loaded), modeset: $(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || echo unknown)"
 dpkg-query -W -f '${Package} ${Version} ${db:Status-Status}\n' hwe-rtx-spark-meta 'libnvidia-gl-*' libwlroots-0.19 libgtk-4-1 2>/dev/null | grep ' installed$'
+pacman -Q wlroots0.20 gtk4 gtk4-layer-shell nvidia-utils linux-omarchy linux-omarchy-nvidia-open omarchy 2>/dev/null
 
 part "Graphics devices"
 for card in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do

@@ -66,6 +66,10 @@ class Updates(unittest.TestCase):
                 "libc6/resolute-updates,resolute-security 2.43-1 arm64 [upgradable from: 2.42]\n")
         self.assertEqual(updates.read_apt(text), [("bash", "5.3-2ubuntu1"), ("libc6", "2.43-1")])
 
+    def test_pacman(self):
+        text = "gtk4 1:4.24.1-1 -> 1:4.24.2-1\nlinux-omarchy 7.3.1-1 -> 7.3.2-1\n"
+        self.assertEqual(updates.read_pacman(text), [("gtk4", "1:4.24.2-1"), ("linux-omarchy", "7.3.2-1")])
+
 
 if __name__ == "__main__":
     unittest.main()

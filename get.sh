@@ -11,7 +11,7 @@ main() {
   local home=${XDG_DATA_HOME:-$HOME/.local/share}/shadow-vapor work commit
   if [ "$(id -u)" = 0 ]; then echo "Error: run this as yourself, not as root or with sudo." >&2; exit 1; fi
   for tool in curl tar gzip; do
-    command -v "$tool" >/dev/null || { echo "Error: $tool is missing. Install it with: sudo apt install $tool" >&2; exit 1; }
+    command -v "$tool" >/dev/null || { echo "Error: $tool is missing. Install it first." >&2; exit 1; }
   done
   if [ -e "$home" ] && [ ! -f "$home/install.sh" ]; then
     echo "Error: $home exists but is not Shadow Vapor. Move it away and try again." >&2; exit 1

@@ -366,19 +366,19 @@ class Pages:
         found = self._updates or updates.Found()
         vapor = {"new": "New version", "same": "Up to date", "unknown": "Update once to find out"}.get(found.vapor, "")
         problem = found.vapor if found.vapor not in ("", "new", "same", "unknown") else ""
-        count = None if found.ubuntu is None else len(found.ubuntu)
+        count = None if found.programs is None else len(found.programs)
         items = [Item("Update everything", style="ember", act=lambda: self._install("all")),
                  Item("Vapor", value="Checking" if self._checking else vapor or "Not known", act=lambda: self._install("vapor"))]
         if found.news:
             items.append(Item("What is new in Vapor", value=str(len(found.news)), act=lambda: self.panel.open(self._news)))
-        items.append(Item("Ubuntu's programs", f"list from {updates.age_text(found.list_age)}" if found.list_age is not None else "",
+        items.append(Item(f"{updates.SYSTEM}'s programs", f"list from {updates.age_text(found.list_age)}" if found.list_age is not None else "",
                           "Checking" if self._checking else "Not known" if count is None else f"{count} new" if count else "Up to date",
-                          act=lambda: self._install("ubuntu")))
+                          act=lambda: self._install("system")))
         if count:
             items.append(Item("Which programs", act=lambda: self.panel.open(self._programs)))
         items.append(Item("Check again", act=self.check_updates))
         if found.restart:
-            items.append(Item("Restart to finish", "Ubuntu asks for it", style="hot", act=lambda: self.panel.open(self.power)))
+            items.append(Item("Restart to finish", f"{updates.SYSTEM} asks for it", style="hot", act=lambda: self.panel.open(self.power)))
         self.panel.show_list("Updates", items, problem, "vapor-update")
 
     def check_updates(self):
@@ -408,7 +408,7 @@ class Pages:
         self.panel.show_list("What is new in Vapor", [Item(line) for line in self._updates.news])
 
     def _programs(self):
-        self.panel.show_list("New for Ubuntu", [Item(name, value=version) for name, version in self._updates.ubuntu])
+        self.panel.show_list(f"New for {updates.SYSTEM}", [Item(name, value=version) for name, version in self._updates.programs])
 
     # Power, notices and keys
 
@@ -454,8 +454,9 @@ class Pages:
         shortcuts = [
             ("Windows key", "type a command, or go back to the mouse"), ("Alt+Tab", "the window you used last"),
             ("Windows+Tab", "see every window"), ("Windows+1 to 9", "a window by its place"),
-            ("Windows+Up / Down", "maximize the window, or put it back"), ("Windows+Left / Right", "go to the screen on that side"),
-            ("Windows+Shift+Left / Right", "move the window to that screen"), ("Windows+F", "fill the screen"), ("Windows+Q", "close the window"), ("Windows+Enter", "a new terminal"),
+            ("Windows+Down", "smaller, then a folder on the background"), ("Windows+Up", "fill the screen again"),
+            ("Windows+M", "keep the mouse on while typing, or not"), ("Windows+Left / Right", "go to the screen on that side"),
+            ("Windows+Shift+Left / Right", "move the window to that screen"), ("Windows+F", "hide the bar too"), ("Windows+Q", "close the window"), ("Windows+Enter", "a new terminal"),
             ("Ctrl+Shift+P", "everything the terminal can do"), ("m", "every key in Files"),
             ("Windows+L", "lock"), ("Windows+Shift+T", "touch on or off"), ("Windows+Shift+O", "solid or see-through apps"), ("Print", "picture of the screen"),
             ("Windows+Shift+E", "log out"),
